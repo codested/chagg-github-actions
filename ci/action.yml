@@ -70,8 +70,9 @@ runs:
       if: github.event_name == 'pull_request'
       shell: bash
       run: |
+        # Only markdown files are entries; images next to them are resources.
         NEW_FILES=$(git diff --name-only --diff-filter=A \
-          "origin/${{ github.base_ref }}...HEAD" -- '.changes/')
+          "origin/${{ github.base_ref }}...HEAD" -- '.changes/' | grep '\.md$' || true)
 
         if [ -n "$NEW_FILES" ]; then
           # shellcheck disable=SC2086
@@ -99,7 +100,7 @@ runs:
         has_new=false
         while IFS= read -r dir; do
           new_files=$(git diff --name-only --diff-filter=A \
-            "origin/${{ github.base_ref }}...HEAD" -- "$dir")
+            "origin/${{ github.base_ref }}...HEAD" -- "$dir" | grep '\.md$' || true)
           [ -n "$new_files" ] && has_new=true && break
         done < <(jq -r '.modules[].changes_dir' modules.json)
 
