@@ -21,6 +21,8 @@ jobs:
       - name: Generate release notes
         id: notes
         uses: codested/chagg-github-actions/release@0
+        with:
+          api_key: ${{ secrets.CHAGG_API_KEY }}
 
       - name: Determine release type
         id: release_type
