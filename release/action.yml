@@ -151,28 +151,30 @@ runs:
     - name: Upload resources
       if: inputs.api_key != ''
       shell: bash
+      env:
+        CHAGG_API_KEY: ${{ inputs.api_key }}
+        CHAGG_API_URL: ${{ inputs.api_url }}
       run: |
-        "${{ github.action_path }}/../scripts/upload-resources.sh" \
-          release.json \
-          "${{ inputs.api_key }}" \
-          "${{ inputs.api_url }}"
+        "${{ github.action_path }}/../scripts/upload-resources.sh" release.json "$CHAGG_API_KEY" "$CHAGG_API_URL"
 
     - name: Mark release as deployed
       if: inputs.api_key != '' && inputs.auto_deploy == 'true'
       shell: bash
+      env:
+        CHAGG_API_KEY: ${{ inputs.api_key }}
+        CHAGG_API_URL: ${{ inputs.api_url }}
+        VERSION: ${{ steps.parse.outputs.version }}
       run: |
-        VERSION="${{ steps.parse.outputs.version }}"
-
-        HTTP_CODE=$(curl -sS -o /tmp/deploy-response.json -w '%{http_code}' \
+        HTTP_CODE=$(curl -sS -o /tmp/deploy-response.json -w '%{http_code}' --max-time 60 \
           -X POST \
           -H 'Content-Type: application/json' \
-          -H "Authorization: Bearer ${{ inputs.api_key }}" \
+          -H "Authorization: Bearer ${CHAGG_API_KEY}" \
           -d '{"via": "github-action", "autoGrant": true}' \
-          "${{ inputs.api_url }}/releases/${VERSION}/deploy") || HTTP_CODE="000"
+          "${CHAGG_API_URL}/releases/${VERSION}/deploy") || HTTP_CODE="000"
 
         if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
           echo "Marked v${VERSION} as deployed"
         else
-          echo "::warning::Failed to mark release as deployed (HTTP $HTTP_CODE)"
-          cat /tmp/deploy-response.json
+          echo "::warning title=chagg deploy tracking failed::Could not mark v${VERSION} as deployed (HTTP $HTTP_CODE). The workflow continues."
+          cat /tmp/deploy-response.json 2>/dev/null || true
         fi

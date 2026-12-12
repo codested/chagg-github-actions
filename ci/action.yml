@@ -186,8 +186,8 @@ runs:
     - name: Upload resources
       if: github.event_name == 'push' && inputs.api_key != ''
       shell: bash
+      env:
+        CHAGG_API_KEY: ${{ inputs.api_key }}
+        CHAGG_API_URL: ${{ inputs.api_url }}
       run: |
-        "${{ github.action_path }}/../scripts/upload-resources.sh" \
-          staging.json \
-          "${{ inputs.api_key }}" \
-          "${{ inputs.api_url }}"
+        "${{ github.action_path }}/../scripts/upload-resources.sh" staging.json "$CHAGG_API_KEY" "$CHAGG_API_URL"
