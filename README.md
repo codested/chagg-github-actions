@@ -183,13 +183,14 @@ For the `release` action, the action determines which module is being released b
 
 Releases from chagg. When an admin clicks **Release X.Y.Z** on the staging changes in chagg (or asks Claude to, through the chagg MCP server), chagg sends the webhook event `release.requested`. A webhook of type GitHub turns it into a `repository_dispatch` event of type `release-requested` in your repository. This action, in a workflow triggered by that event:
 
-1. Checks out the commit the staging changes were uploaded from (`commit_sha` from the event).
-2. Checks that the commit is on the default branch.
-3. Runs `chagg release --push <version>`, which creates the tag (with your tag prefix and `v` style) and pushes it.
+1. Checks that the event is for this workflow's chagg project (`project` input).
+2. Checks out the commit the staging changes were uploaded from (`commit_sha` from the event), read-only and without keeping credentials in the checkout.
+3. Checks that the commit is on the default branch.
+4. Runs `chagg release --push <version>`, which creates the tag (with your tag prefix and `v` style) and pushes it. Only this push gets the `token`, through the environment of the one `git push`; it is never written to `.git/config`.
 
 The pushed tag starts your existing tag-triggered release workflow (for example one using the [`release` action](#release-action)), which creates the GitHub release.
 
-Each version is released once. If the tag already points at the commit, the action does nothing and succeeds, so a repeated event is harmless. If the tag exists on another commit, it fails and changes nothing.
+Each version is released once, and each commit gets one version. If the tag already points at the commit, the action does nothing and succeeds, so a repeated event is harmless. If the tag exists on another commit, or the commit already has another release tag of the module (`git tag --points-at`), it fails and changes nothing.
 
 ### Token
 
@@ -204,12 +205,13 @@ Store it as a repository secret, e.g. `CHAGG_TOKEN`.
 
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
-| `token` | yes | | Token that checks out and pushes the tag (see above) |
+| `project` | yes | | Slug of the chagg project this workflow releases. A `release-requested` event for another project fails right away. |
+| `token` | yes | | Token that pushes the tag (see above); used for the push only |
 | `version` | no | `client_payload.releaseRequest.version` | Version to release, `X.Y.Z` |
 | `commit_sha` | no | `client_payload.releaseRequest.commitSha` | Full SHA of the commit to tag |
 | `branch` | no | repository default branch | The commit must be on this branch |
 | `working_directory` | no | `.` | Directory of the chagg module to release (monorepos) |
-| `github_token` | no | `github.token` | Token used to download chagg |
+| `github_token` | no | `github.token` | Token used for the read-only checkout and to download chagg |
 
 ### Outputs
 
@@ -250,6 +252,46 @@ jobs:
     steps:
       - uses: codested/chagg-github-actions/tag@0
         with:
+          project: my-app # the project's slug in chagg
+          token: ${{ secrets.CHAGG_TOKEN }}
+          version: ${{ github.event.client_payload.releaseRequest.version || inputs.version }}
+          commit_sha: ${{ github.event.client_payload.releaseRequest.commitSha || inputs.commit_sha }}
+```
+
+`concurrency` makes two requests wait for each other instead of tagging at the same time.
+
+#### Monorepos
+
+Each module is its own chagg project, and every `release-requested` event reaches every workflow that listens for it. Add one workflow per module; its job runs only for its own project, and the action checks the project again:
+
+```yaml
+# .github/workflows/release-request-api.yml
+name: Release request (api)
+
+on:
+  repository_dispatch:
+    types: [release-requested]
+  workflow_dispatch:
+    inputs:
+      version: { description: 'Version to release, e.g. 1.4.0', required: true }
+      commit_sha: { description: 'Commit to tag (full SHA)', required: true }
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-request-api
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    if: github.event_name != 'repository_dispatch' || github.event.client_payload.project.slug == 'api'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: codested/chagg-github-actions/tag@0
+        with:
+          project: api
+          working_directory: services/api # the module's directory (its .changes/ and tag-prefix)
           token: ${{ secrets.CHAGG_TOKEN }}
           version: ${{ github.event.client_payload.releaseRequest.version || inputs.version }}
           commit_sha: ${{ github.event.client_payload.releaseRequest.commitSha || inputs.commit_sha }}
@@ -257,8 +299,9 @@ jobs:
 
 ### Setup
 
-1. Upload staging changes with the `ci` action and `api_key` on pushes to the default branch, so chagg knows the next version and the commit.
+1. Upload staging changes with the `ci` action and `api_key` on pushes to the default branch, so chagg knows the next version and the commit. Only these API-key uploads tell chagg the commit.
 2. Add the workflow above and the `CHAGG_TOKEN` secret.
-3. In chagg, open the project's **Webhooks**, add a webhook of type **GitHub** with the repository URL (`https://github.com/<owner>/<repo>`), a token that may create repository dispatch events (fine-grained: **Contents: read and write**), and the event **Release requested**.
+3. In chagg, open the project's **Webhooks** and add a webhook of type **GitHub** with the repository URL (`https://github.com/<owner>/<repo>`), the event **Release requested**, and a token that can create `repository_dispatch` events. GitHub ties that to **Contents: read and write** on the repository (fine-grained token). chagg stores the token encrypted; the same already applies to GitHub webhooks for **Release published**.
+4. In chagg, turn on **Release by approval** in the project settings (off by default).
 
-The **Release** button appears on the staging changes for admins once such a webhook exists. Details: [chagg.dev/docs/release-requests](https://chagg.dev/docs/release-requests).
+The **Release** button appears on the staging changes for admins once the setting is on and such a webhook exists. Details: [chagg.dev/docs/release-requests](https://chagg.dev/docs/release-requests).
