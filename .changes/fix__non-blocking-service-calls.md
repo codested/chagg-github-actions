@@ -1,0 +1,1 @@
+Releases and deploys no longer fail when the chagg service is unreachable or rejects the API key. Uploading changelogs and marking a release as deployed now report a warning on the workflow run and let it continue. The API key now reaches curl through an environment variable instead of being pasted into the script.
