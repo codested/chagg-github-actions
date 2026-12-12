@@ -1,0 +1,75 @@
+name: 'chagg sync'
+description: >
+  Upload the full changelog history of a repository to chagg, including images
+  referenced from change entries. Use it after editing entries of releases that
+  are already out, or to fill a new chagg project. Needs a checkout with full
+  history and tags (fetch-depth: 0).
+author: 'codested'
+
+branding:
+  icon: 'refresh-cw'
+  color: 'green'
+
+inputs:
+  api_key:
+    description: 'chagg project API key (store it as a secret)'
+    required: true
+  api_url:
+    description: 'chagg service base URL'
+    required: false
+    default: 'https://api.chagg.dev'
+  github_token:
+    description: 'GitHub token used to download the chagg binary'
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Detect platform
+      id: platform
+      shell: bash
+      run: |
+        OS=$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')
+
+        case "$RUNNER_ARCH" in
+          X64)   ARCH=amd64 ;;
+          ARM64) ARCH=arm64 ;;
+          *) echo "Unsupported architecture: $RUNNER_ARCH"; exit 1 ;;
+        esac
+
+        EXT=""
+        [ "$OS" = "windows" ] && EXT=".exe"
+
+        echo "os=$OS"     >> "$GITHUB_OUTPUT"
+        echo "arch=$ARCH" >> "$GITHUB_OUTPUT"
+        echo "ext=$EXT"   >> "$GITHUB_OUTPUT"
+
+    - name: Install chagg
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github_token }}
+      run: |
+        OS="${{ steps.platform.outputs.os }}"
+        ARCH="${{ steps.platform.outputs.arch }}"
+        EXT="${{ steps.platform.outputs.ext }}"
+
+    - name: Generate full history
+      shell: bash
+      run: chagg generate -n 0 --format json > chagg-history.json
+
+    - name: Upload changelog
+      shell: bash
+      env:
+        CHAGG_API_KEY: ${{ inputs.api_key }}
+        CHAGG_API_URL: ${{ inputs.api_url }}
+      run: |
+        "${{ github.action_path }}/../scripts/upload-changelog.sh" chagg-history.json "$CHAGG_API_URL"
+
+    - name: Upload images
+      shell: bash
+      env:
+        CHAGG_API_KEY: ${{ inputs.api_key }}
+        CHAGG_API_URL: ${{ inputs.api_url }}
+      run: |
+        "${{ github.action_path }}/../scripts/upload-resources.sh" chagg-history.json "$CHAGG_API_KEY" "$CHAGG_API_URL"

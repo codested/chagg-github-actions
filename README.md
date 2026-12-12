@@ -136,6 +136,37 @@ jobs:
 
 ---
 
+## `sync` action
+
+Uploads the full changelog history to chagg, with the images that change entries reference. Use it after rewriting entries of releases that are already out, or to fill a new chagg project. The `ci` and `release` actions only upload unreleased changes and the release being made.
+
+### Inputs
+
+| Input | Required | Default | Description |
+|---|---|---|---|
+| `api_key` | yes | | chagg project API key, stored as a secret |
+| `api_url` | no | `https://api.chagg.dev` | chagg service base URL |
+
+### Usage
+
+```yaml
+name: Sync changelog
+
+on:
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: codested/chagg-github-actions/sync@0
+        with:
+          api_key: ${{ secrets.CHAGG_API_KEY }}
+```
+
 ## Multi-module repositories
 
 Both actions support monorepos automatically via `chagg config modules`. Each module is identified by its `.changes/` directory and `tag-prefix` from `.chagg.yaml`. No extra configuration is required — chagg resolves modules from the repository layout.
