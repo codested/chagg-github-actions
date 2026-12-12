@@ -54,7 +54,7 @@ runs:
         ARCH="${{ steps.platform.outputs.arch }}"
         EXT="${{ steps.platform.outputs.ext }}"
 
-        gh release download "0.14.3" \
+        gh release download "0.15.0" \
           --repo codested/chagg \
           --pattern "chagg-${OS}-${ARCH}${EXT}" \
           --output chagg
@@ -180,8 +180,16 @@ runs:
       env:
         CHAGG_API_KEY: ${{ inputs.api_key }}
         CHAGG_API_URL: ${{ inputs.api_url }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       run: |
         chagg generate --only-staging --format json > staging.json 2>/dev/null
+        # On the default branch, tell chagg which commit these staging changes
+        # are from: releasing them from chagg tags exactly this commit. Other
+        # branches upload without it, so they can't be released from chagg.
+        if [ "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH" ]; then
+          jq --arg sha "$GITHUB_SHA" '. + {commit_sha: $sha}' staging.json > staging.with-sha.json
+          mv staging.with-sha.json staging.json
+        fi
         "${{ github.action_path }}/../scripts/upload-changelog.sh" staging.json "$CHAGG_API_URL"
 
     - name: Upload resources

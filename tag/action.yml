@@ -1,0 +1,213 @@
+name: 'chagg tag'
+description: >
+  Tags a commit with a release version chosen in chagg and pushes the tag,
+  which starts the repository's tag-triggered release workflow. Meant for a
+  workflow triggered by the chagg webhook event release.requested
+  (repository_dispatch type release-requested). Checks out the repository
+  itself; the workflow needs no checkout step.
+author: 'codested'
+
+branding:
+  icon: 'tag'
+  color: 'green'
+
+inputs:
+  project:
+    description: >
+      Slug of the chagg project this workflow releases. A release.requested
+      event for another project (client_payload.project.slug) fails right
+      away, so in a monorepo each module's workflow only tags its own
+      releases. Not checked for other events (workflow_dispatch retries).
+    required: true
+  token:
+    description: >
+      Token used only to push the tag: a fine-grained personal access token
+      or GitHub App token with "Contents: read and write" on this repository
+      (e.g. secrets.CHAGG_TOKEN). Tags pushed with the workflow's
+      GITHUB_TOKEN do not start other workflows, so the release workflow
+      would not run.
+    required: true
+  version:
+    description: >
+      Version to release, X.Y.Z (a leading "v" is accepted). Defaults to the
+      version of the release.requested event.
+    required: false
+    default: ${{ github.event.client_payload.releaseRequest.version }}
+  commit_sha:
+    description: >
+      Full SHA of the commit to tag. Defaults to the commit of the
+      release.requested event: the commit whose staging changes were reviewed
+      in chagg.
+    required: false
+    default: ${{ github.event.client_payload.releaseRequest.commitSha }}
+  branch:
+    description: 'The commit must be on this branch. Defaults to the repository default branch.'
+    required: false
+    default: ${{ github.event.repository.default_branch }}
+  working_directory:
+    description: 'Directory of the chagg module to release, relative to the repository root (monorepos).'
+    required: false
+    default: '.'
+  github_token:
+    description: 'GitHub token used to check out the repository (read only, not kept in the checkout) and download the chagg binary'
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  tag:
+    description: 'The release tag, e.g. v1.4.0 (with module tag prefix in monorepos)'
+    value: ${{ steps.tag.outputs.tag }}
+  created:
+    description: '"true" when the tag was created and pushed now, "false" when it already pointed at the commit'
+    value: ${{ steps.tag.outputs.created }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Check inputs
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.token }}
+        VERSION: ${{ inputs.version }}
+        COMMIT_SHA: ${{ inputs.commit_sha }}
+        BRANCH: ${{ inputs.branch }}
+        PROJECT: ${{ inputs.project }}
+        EVENT_NAME: ${{ github.event_name }}
+        EVENT_PROJECT: ${{ github.event.client_payload.project.slug }}
+      run: |
+        if [ -z "$PROJECT" ]; then
+          echo "::error title=chagg tag::The project input is empty. Pass the slug of the chagg project this workflow releases."
+          exit 1
+        fi
+        if [ "$EVENT_NAME" = "repository_dispatch" ] && [ "$EVENT_PROJECT" != "$PROJECT" ]; then
+          echo "::error title=chagg tag::This release request is for chagg project '${EVENT_PROJECT}', but this workflow releases '${PROJECT}'. In a monorepo, give each module's workflow job: if: github.event.client_payload.project.slug == '<its project>'."
+          exit 1
+        fi
+        if [ -z "$TOKEN" ]; then
+          echo "::error title=chagg tag::The token input is empty. Add a secret (e.g. CHAGG_TOKEN) holding a fine-grained token with Contents: read and write; GITHUB_TOKEN can't be used because tags it pushes don't start the release workflow."
+          exit 1
+        fi
+        if ! [[ "$VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "::error title=chagg tag::version must be X.Y.Z, got '${VERSION}'. Run this action from a release.requested event or pass version."
+          exit 1
+        fi
+        if ! [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::error title=chagg tag::commit_sha must be a full 40-character commit SHA, got '${COMMIT_SHA}'."
+          exit 1
+        fi
+        if [ -z "$BRANCH" ]; then
+          echo "::error title=chagg tag::branch is empty; pass the branch the commit must be on."
+          exit 1
+        fi
+
+    # Read-only checkout; the push token is only handed to the push below.
+    - name: Check out the commit
+      uses: actions/checkout@v7
+      with:
+        ref: ${{ inputs.commit_sha }}
+        token: ${{ inputs.github_token }}
+        persist-credentials: false
+        # Full history and tags: chagg assigns entries to versions from them.
+        fetch-depth: 0
+
+    - name: Check the commit is on ${{ inputs.branch }}
+      shell: bash
+      env:
+        COMMIT_SHA: ${{ inputs.commit_sha }}
+        BRANCH: ${{ inputs.branch }}
+      run: |
+        if ! git merge-base --is-ancestor "$COMMIT_SHA" "origin/$BRANCH"; then
+          echo "::error title=chagg tag::Commit $COMMIT_SHA is not on branch $BRANCH. Only commits of $BRANCH are released."
+          exit 1
+        fi
+
+    # The binary goes to RUNNER_TEMP: chagg release refuses to tag a working
+    # tree with untracked files.
+    - name: Install chagg
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github_token }}
+      run: |
+        OS=$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')
+        case "$RUNNER_ARCH" in
+          X64)   ARCH=amd64 ;;
+          ARM64) ARCH=arm64 ;;
+          *) echo "Unsupported architecture: $RUNNER_ARCH"; exit 1 ;;
+        esac
+        EXT=""
+        [ "$OS" = "windows" ] && EXT=".exe"
+
+        BIN_DIR="$RUNNER_TEMP/chagg-bin"
+        mkdir -p "$BIN_DIR"
+        gh release download "0.15.0" \
+          --repo codested/chagg \
+          --pattern "chagg-${OS}-${ARCH}${EXT}" \
+          --output "$BIN_DIR/chagg${EXT}"
+        chmod +x "$BIN_DIR/chagg${EXT}"
+        echo "$BIN_DIR" >> "$GITHUB_PATH"
+
+    - name: Create and push the tag
+      id: tag
+      shell: bash
+      working-directory: ${{ inputs.working_directory }}
+      env:
+        VERSION: ${{ inputs.version }}
+        COMMIT_SHA: ${{ inputs.commit_sha }}
+        WORKDIR: ${{ inputs.working_directory }}
+        PUSH_TOKEN: ${{ inputs.token }}
+      run: |
+        # Tag name: the module's tag prefix plus the version as chagg writes it
+        # (with "v" when the repository's tags have one).
+        DIR="${WORKDIR#./}"
+        DIR="${DIR%/}"
+        if [ -z "$DIR" ] || [ "$DIR" = "." ]; then CHANGES_DIR=".changes"; else CHANGES_DIR="$DIR/.changes"; fi
+        PREFIX=$(chagg -q config modules --format json \
+          | jq -r --arg dir "$CHANGES_DIR" '[.modules[] | select(.changes_dir == $dir)] | first | .tag_prefix // ""')
+
+        # One release per version: a tag that already exists is never moved.
+        # Checked before chagg runs, since a tagged commit has no staging
+        # changes left; both spellings count (1.4.0 and v1.4.0).
+        BARE="${VERSION#v}"
+        for CANDIDATE in "${PREFIX}${BARE}" "${PREFIX}v${BARE}"; do
+          if git rev-parse -q --verify "refs/tags/$CANDIDATE" >/dev/null; then
+            echo "tag=$CANDIDATE" >> "$GITHUB_OUTPUT"
+            TAGGED=$(git rev-list -n 1 "refs/tags/$CANDIDATE")
+            if [ "$TAGGED" = "$COMMIT_SHA" ]; then
+              echo "Tag $CANDIDATE already points at $COMMIT_SHA; nothing to do."
+              echo "created=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error title=chagg tag::Tag $CANDIDATE already exists on commit $TAGGED, not on $COMMIT_SHA. Choose another version in chagg."
+            exit 1
+          fi
+        done
+
+        # One version per commit: refuse when the commit already has a
+        # release tag (X.Y.Z, with or without "v") of this module.
+        while IFS= read -r EXISTING; do
+          [ -n "$EXISTING" ] || continue
+          case "$EXISTING" in "$PREFIX"*) ;; *) continue ;; esac
+          if [[ "${EXISTING#"$PREFIX"}" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error title=chagg tag::Commit $COMMIT_SHA is already released as $EXISTING; a commit gets one version. Push a new commit and release that."
+            exit 1
+          fi
+        done < <(git tag --points-at "$COMMIT_SHA")
+
+        VERSION_TEXT=$(chagg -q release --version-only "$VERSION")
+        if [ -z "$VERSION_TEXT" ]; then
+          echo "::error title=chagg tag::No staging changes at commit $COMMIT_SHA in '$WORKDIR'; nothing to release."
+          exit 1
+        fi
+        echo "tag=${PREFIX}${VERSION_TEXT}" >> "$GITHUB_OUTPUT"
+
+        # The push token reaches git only through the environment of this one
+        # command (GIT_CONFIG_*); it is never written to .git/config.
+        AUTH=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 | tr -d '\n')
+        echo "::add-mask::$AUTH"
+        GIT_CONFIG_COUNT=1 \
+        GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL:-https://github.com}/.extraheader" \
+        GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $AUTH" \
+          chagg release --push "$VERSION"
+        unset AUTH PUSH_TOKEN
+        echo "created=true" >> "$GITHUB_OUTPUT"
+        echo "### Tagged \`${PREFIX}${VERSION_TEXT}\` on \`${COMMIT_SHA:0:7}\`" >> "$GITHUB_STEP_SUMMARY"
