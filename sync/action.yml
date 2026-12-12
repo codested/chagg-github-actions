@@ -54,6 +54,13 @@ runs:
         ARCH="${{ steps.platform.outputs.arch }}"
         EXT="${{ steps.platform.outputs.ext }}"
 
+        gh release download "0.14.3" \
+          --repo codested/chagg \
+          --pattern "chagg-${OS}-${ARCH}${EXT}" \
+          --output chagg
+        chmod +x chagg
+        echo "$PWD" >> "$GITHUB_PATH"
+
     - name: Generate full history
       shell: bash
       run: chagg generate -n 0 --format json > chagg-history.json
