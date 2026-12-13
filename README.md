@@ -6,9 +6,28 @@ GitHub Actions for [chagg](https://github.com/codested/chagg) — the release-no
 |--------|------|---------|
 | CI     | `codested/chagg-github-actions/ci` | Validate entries, preview on PRs, upload staging changes to chagg |
 | Release | `codested/chagg-github-actions/release` | Generate changelog output for a release tag |
-| Deploy | `codested/chagg-github-actions/deploy` | Mark a release as deployed in chagg |
+| Deploy | `codested/chagg-github-actions/deploy` | Report a finished deploy to chagg |
 | Sync | `codested/chagg-github-actions/sync` | Upload the full changelog history to chagg |
 | Tag | `codested/chagg-github-actions/tag` | Tag the commit an admin released from chagg and push the tag |
+
+## How the actions fit the release flow
+
+In chagg, three steps take a change to readers, and each project decides in **Settings → Publishing** whether a step happens on its own or waits for a person ([chagg.dev/docs/release-requests](https://chagg.dev/docs/release-requests)):
+
+| Step | Happens on its own | Waits for a person in chagg | Actions |
+|------|--------------------|-----------------------------|---------|
+| 1. A new version is created | A developer pushes a tag | An owner or admin clicks **Release**: chagg sends `release.requested`, a GitHub webhook dispatches `release-requested`, a workflow tags the commit | `ci` uploads the unreleased changes, the next version and the commit; `tag` tags the commit; `release` uploads the version from the tag workflow |
+| 2. The version goes live | The tag workflow deploys it | An owner or admin clicks **Approve deployment**: chagg sends `deployment.approved`, a GitHub webhook dispatches `deployment-approved`, your deploy workflow runs | `deploy` reports the finished deploy, when the project expects deploy reports |
+| 3. The notes become public | When the version is live, or a set time later | An owner or admin clicks **Publish notes** | none |
+
+| chagg webhook event | GitHub `repository_dispatch` type | Workflow |
+|---------------------|-----------------------------------|----------|
+| `release.requested` | `release-requested` | Runs the `tag` action |
+| `deployment.approved` | `deployment-approved` | Deploys the version and runs the `deploy` action |
+
+The other events (`release.uploaded`, `staging.updated`, `deployment.deployed`, `notes.published`) go to Slack or your own endpoints, not to GitHub.
+
+Without approval, deploy in the tag workflow and end it with the `deploy` action. With approval, the tag workflow only uploads the release; the deploy runs in a workflow on `deployment-approved`, because a deploy report makes a release live whether or not it was approved.
 
 ---
 
@@ -74,6 +93,7 @@ Runs when a semver tag is pushed. Generates release notes and exposes them (and 
 1. Downloads chagg.
 2. Runs `chagg generate -n 1 --no-show-staging` to produce the changelog for the version that was just tagged.
 3. Exposes the markdown, the clean version string, and the module directory as outputs.
+4. With `api_key`, uploads the release to chagg. What happens next (approval, deploy, notes) follows the project's settings in chagg.
 
 > **Important:** the calling workflow must check out the repository with `fetch-depth: 0`. chagg needs the full git history to assign change entries to their correct release version.
 
@@ -82,6 +102,9 @@ Runs when a semver tag is pushed. Generates release notes and exposes them (and 
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
 | `github_token` | no | `github.token` | Token passed to chagg download step |
+| `api_key` | no | | chagg project API key; when set, the release and its images are uploaded to chagg (`release.uploaded`) |
+| `api_url` | no | `https://api.chagg.dev` | chagg service base URL |
+| `auto_deploy` | no | `false` | With `api_key`: report the release as deployed right after the upload, for workflows that deploy before this step |
 
 ### Outputs
 
@@ -140,6 +163,81 @@ jobs:
 
 ---
 
+## `deploy` action
+
+Tells chagg that a version is deployed. Use it as the last step of your deploy, in projects where **Your pipeline tells chagg when a deploy has finished** is on in chagg. The release then goes live (`deployment.deployed`), and its notes become public or are scheduled as the project's settings say. Until the report arrives, chagg shows the release as "Deploying".
+
+A failed report shows a warning in the workflow and never fails your deploy.
+
+### Inputs
+
+| Name | Required | Default | Description |
+|------|----------|---------|-------------|
+| `api_key` | yes | | chagg project API key |
+| `version` | yes | | The deployed version, without `v` or tag prefix (e.g. the `release` action's `version` output) |
+| `via` | no | `github-action` | What deployed it, shown on the release page (e.g. `fly-io`, `vercel`) |
+| `api_url` | no | `https://api.chagg.dev` | chagg service base URL |
+
+### Usage: deploy on the tag
+
+```yaml
+# .github/workflows/release.yml (after the release action, id: notes)
+      - name: Deploy
+        run: ./deploy.sh # your deploy
+
+      - uses: codested/chagg-github-actions/deploy@0
+        with:
+          api_key: ${{ secrets.CHAGG_API_KEY }}
+          version: ${{ steps.notes.outputs.version }}
+```
+
+### Usage: deploy after approval in chagg
+
+The project's GitHub webhook in chagg subscribes to **Deployment approved** (same token requirements as for the `tag` action's webhook, see [Setup](#setup)). An owner or admin clicks **Approve deployment** (or **Run the deploy again**), and this workflow deploys the version:
+
+```yaml
+# .github/workflows/deploy.yml
+name: Deploy
+run-name: Deploy ${{ github.event.client_payload.release.version || inputs.version }}
+
+on:
+  repository_dispatch:
+    types: [deployment-approved]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to deploy, e.g. 1.4.0'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # Monorepos: if: github.event_name != 'repository_dispatch' || github.event.client_payload.project.slug == 'api'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ github.event.client_payload.release.version || inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ env.VERSION }} # your tag for this version
+      - name: Deploy
+        run: ./deploy.sh "$VERSION" # your deploy; the version reaches the shell through env
+      - uses: codested/chagg-github-actions/deploy@0
+        with:
+          api_key: ${{ secrets.CHAGG_API_KEY }}
+          version: ${{ env.VERSION }}
+```
+
+`client_payload.release.version` is the plain version (`1.4.0`); build the checkout ref with your tag format.
+
+---
+
 ## `sync` action
 
 Uploads the full changelog history to chagg, with the images that change entries reference. Use it after rewriting entries of releases that are already out, or to fill a new chagg project. The `ci` and `release` actions only upload unreleased changes and the release being made.
@@ -181,7 +279,7 @@ For the `release` action, the action determines which module is being released b
 
 ## `tag` action
 
-Releases from chagg. When an admin clicks **Release X.Y.Z** on the staging changes in chagg (or asks Claude to, through the chagg MCP server), chagg sends the webhook event `release.requested`. A webhook of type GitHub turns it into a `repository_dispatch` event of type `release-requested` in your repository. This action, in a workflow triggered by that event:
+Releases from chagg. When an owner or admin clicks **Release X.Y.Z** on the unreleased changes in chagg (or asks Claude to, through the chagg MCP server), chagg sends the webhook event `release.requested`. A webhook of type GitHub turns it into a `repository_dispatch` event of type `release-requested` in your repository. This action, in a workflow triggered by that event:
 
 1. Checks that the event is for this workflow's chagg project (`project` input).
 2. Checks out the commit the staging changes were uploaded from (`commit_sha` from the event), read-only and without keeping credentials in the checkout.
@@ -301,7 +399,7 @@ jobs:
 
 1. Upload staging changes with the `ci` action and `api_key` on pushes to the default branch, so chagg knows the next version and the commit. Only these API-key uploads tell chagg the commit.
 2. Add the workflow above and the `CHAGG_TOKEN` secret.
-3. In chagg, open the project's **Webhooks** and add a webhook of type **GitHub** with the repository URL (`https://github.com/<owner>/<repo>`), the event **Release requested**, and a token that can create `repository_dispatch` events. GitHub ties that to **Contents: read and write** on the repository (fine-grained token). chagg stores the token encrypted; the same already applies to GitHub webhooks for **Release published**.
-4. In chagg, turn on **Release by approval** in the project settings (off by default).
+3. In chagg, open the project's **Settings → Webhooks** and add a webhook of type **GitHub** with the repository URL (`https://github.com/<owner>/<repo>`), the event **Release requested**, and a token that can create `repository_dispatch` events. GitHub ties that to **Contents: read and write** on the repository (fine-grained token). chagg stores the token encrypted. The same webhook can also subscribe to **Deployment approved** for the [`deploy` action](#deploy-action).
+4. In chagg, open **Settings → Publishing** and set **Who creates a new version?** to **You, with the Release button in chagg** (new projects start with developers tagging in Git).
 
-The **Release** button appears on the staging changes for admins once the setting is on and such a webhook exists. Details: [chagg.dev/docs/release-requests](https://chagg.dev/docs/release-requests).
+Owners and admins see the **Release** button on the unreleased changes once the setting is on; until such a webhook exists, the button is disabled and links to the webhook setup. Details: [chagg.dev/docs/release-requests](https://chagg.dev/docs/release-requests).
