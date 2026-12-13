@@ -1,23 +1,20 @@
-name: 'Mark release as deployed'
+name: 'Report a deployment to chagg'
 description: >
-  Marks a release as deployed in the chagg service.
-  Uses the same project API key as the changelog upload.
+  Reports a finished deployment of a release to the chagg service
+  (POST /releases/{version}/deployments). Uses the same project API key as
+  the changelog upload.
 
 inputs:
   api_key:
     description: 'chagg project API key (chagg_sk_...)'
     required: true
   version:
-    description: 'Release version to mark as deployed (e.g. "1.2.3", without "v" prefix)'
+    description: 'Deployed release version (e.g. "1.2.3"; a leading "v" is accepted)'
     required: true
   via:
     description: 'How the deployment was triggered (e.g. "github-action", "fly-io", "vercel")'
     required: false
     default: 'github-action'
-  auto_grant:
-    description: 'If true, automatically grants deployment before marking as deployed'
-    required: false
-    default: 'false'
   api_url:
     description: 'chagg service base URL'
     required: false
@@ -26,30 +23,27 @@ inputs:
 runs:
   using: "composite"
   steps:
-    - name: Mark release as deployed
+    - name: Report the deployment
       shell: bash
       env:
         CHAGG_API_KEY: ${{ inputs.api_key }}
         CHAGG_API_URL: ${{ inputs.api_url }}
         VERSION: ${{ inputs.version }}
         VIA: ${{ inputs.via }}
-        AUTO_GRANT: ${{ inputs.auto_grant }}
       run: |
-        GRANT_BOOL="false"
-        [ "$AUTO_GRANT" = "true" ] && GRANT_BOOL="true"
-        BODY=$(jq -cn --arg via "$VIA" --argjson grant "$GRANT_BOOL" '{via: $via, autoGrant: $grant}')
+        BODY=$(jq -cn --arg via "$VIA" '{via: $via}')
 
         HTTP_CODE=$(curl -sS -o /tmp/deploy-response.json -w '%{http_code}' --max-time 60 \
           -X POST \
           -H 'Content-Type: application/json' \
           -H "Authorization: Bearer ${CHAGG_API_KEY}" \
           -d "$BODY" \
-          "${CHAGG_API_URL}/releases/${VERSION}/deploy") || HTTP_CODE="000"
+          "${CHAGG_API_URL}/releases/${VERSION}/deployments") || HTTP_CODE="000"
 
         if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
-          echo "Successfully marked v${VERSION} as deployed (via: ${VIA})"
+          echo "Reported the deployment of ${VERSION} (via: ${VIA})"
         else
           # The chagg service is not part of the deploy: warn, don't fail it.
-          echo "::warning title=chagg deploy tracking failed::Could not mark v${VERSION} as deployed (HTTP $HTTP_CODE). The workflow continues."
+          echo "::warning title=chagg deploy tracking failed::Could not report the deployment of ${VERSION} (HTTP $HTTP_CODE). The workflow continues."
           cat /tmp/deploy-response.json 2>/dev/null || true
         fi
