@@ -20,8 +20,8 @@ inputs:
     default: 'https://api.chagg.dev'
   auto_deploy:
     description: >
-      When true and api_key is set, automatically marks the release as deployed
-      after uploading the changelog. Also auto-grants deployment if not already granted.
+      When true and api_key is set, reports the release as deployed right
+      after uploading the changelog, for workflows that deploy before this step.
     required: false
     default: 'false'
 outputs:
@@ -169,8 +169,8 @@ runs:
           -X POST \
           -H 'Content-Type: application/json' \
           -H "Authorization: Bearer ${CHAGG_API_KEY}" \
-          -d '{"via": "github-action", "autoGrant": true}' \
-          "${CHAGG_API_URL}/releases/${VERSION}/deploy") || HTTP_CODE="000"
+          -d '{"via": "github-action"}' \
+          "${CHAGG_API_URL}/releases/${VERSION}/deployments") || HTTP_CODE="000"
 
         if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
           echo "Marked v${VERSION} as deployed"

@@ -165,16 +165,18 @@ jobs:
 
 ## `deploy` action
 
-Tells chagg that a version is deployed. Use it as the last step of your deploy, in projects where **Your pipeline tells chagg when a deploy has finished** is on in chagg. The release then goes live (`deployment.deployed`), and its notes become public or are scheduled as the project's settings say. Until the report arrives, chagg shows the release as "Deploying".
+Tells chagg that a version is deployed (`POST /releases/{version}/deployments` with the project API key). Use it as the last step of your deploy, in projects where **Your pipeline tells chagg when a deploy has finished** is on in chagg. The release then goes live (`deployment.deployed`), and its notes become public or are scheduled as the project's settings say. Until the report arrives, chagg shows the release as "Deploying".
 
 A failed report shows a warning in the workflow and never fails your deploy.
+
+The `auto_grant` input is gone: a deploy report never approves anything. Approvals happen in chagg (**Approve deployment**), or on their own in projects without deploy approval. Earlier versions of this action (also pinned ones such as 0.8.1) call the old route `/releases/{version}/deploy`, which chagg still accepts.
 
 ### Inputs
 
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
 | `api_key` | yes | | chagg project API key |
-| `version` | yes | | The deployed version, without `v` or tag prefix (e.g. the `release` action's `version` output) |
+| `version` | yes | | The deployed version (e.g. the `release` action's `version` output); a leading `v` is accepted, other tag prefixes are not |
 | `via` | no | `github-action` | What deployed it, shown on the release page (e.g. `fly-io`, `vercel`) |
 | `api_url` | no | `https://api.chagg.dev` | chagg service base URL |
 
