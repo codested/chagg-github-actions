@@ -82,16 +82,16 @@ runs:
         fi
         "${{ github.action_path }}/../scripts/resolve-tag.sh" "$TAG" >> "$GITHUB_OUTPUT"
 
-    # The changelog section of the module's most recently tagged release. The
-    # first two lines ("# Changelog" and a blank line) are stripped, so it
-    # starts with the version heading.
+    # The changelog section of the released version.
     - name: Generate release notes
       id: generate
       shell: bash
       env:
+        TAG: ${{ inputs.tag }}
         MODULE_DIR: ${{ steps.parse.outputs.module_dir }}
       run: |
-        NOTES=$(cd "$MODULE_DIR" && chagg generate -n 1 --show-staging=false | tail -n +3)
+        SCRIPTS="$(cd "${{ github.action_path }}/../scripts" && pwd)"
+        NOTES=$(cd "$MODULE_DIR" && "$SCRIPTS/notes.sh" "$TAG")
         {
           echo 'changelog<<CHAGG_CHANGELOG_DELIM'
           printf '%s\n' "$NOTES"
@@ -106,5 +106,6 @@ runs:
         CHAGG_API_KEYS: ${{ inputs.api_keys }}
         CHAGG_API_URL: ${{ inputs.api_url }}
         MODULE: ${{ steps.parse.outputs.module }}
+        RELEASE_TAG: ${{ inputs.tag }}
         DEPLOYED_VERSION: ${{ inputs.auto_deploy == 'true' && steps.parse.outputs.version || '' }}
       run: '"${{ github.action_path }}/../scripts/upload.sh" release'

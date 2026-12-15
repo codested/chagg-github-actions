@@ -88,7 +88,7 @@ expect "staging goes to each module's project" $'POST /changelogs key-kiosk stag
 expect "keys are not printed" "" "$(grep key- "$WORK/out" || true)"
 CHAGG_API_KEYS="$KEYS" "$SCRIPTS/upload.sh" history > /dev/null
 expect "history with images" $'POST /changelogs key-kiosk staging,kiosk_verifone_1.0.0 - -\nPOST /changelogs key-api pkg/api-1.0.0 - -\nPOST /changelogs/api-1.0.0/resources key-api - - .changes/shot.png' "$(requests)"
-CHAGG_API_KEYS="$KEYS" MODULE=api DEPLOYED_VERSION=1.0.0 "$SCRIPTS/upload.sh" release > /dev/null
+CHAGG_API_KEYS="$KEYS" MODULE=api RELEASE_TAG=pkg/api-1.0.0 DEPLOYED_VERSION=1.0.0 "$SCRIPTS/upload.sh" release > /dev/null
 expect "a release goes to its module only, and is reported" $'POST /changelogs key-api pkg/api-1.0.0 - -\nPOST /changelogs/api-1.0.0/resources key-api - - .changes/shot.png\nPOST /releases/1.0.0/deployments key-api - - -' "$(requests)"
 CHAGG_API_KEYS=$'kiosk:\napi: key-api' "$SCRIPTS/upload.sh" staging > "$WORK/out"
 expect "an empty key is skipped with a warning" "POST /changelogs key-api none - - 1" "$(requests) $(grep -c '::warning.*kiosk' "$WORK/out")"
@@ -98,6 +98,8 @@ for bad in "KEYS=web: key-x" "KEYS=key-x" "KEY=key-x"; do
   code=0; env "CHAGG_API_$bad" "$SCRIPTS/upload.sh" staging > "$WORK/out" || code=1
   expect "refused: ${bad%%=*}" "1 " "$code $(grep -o 'key-x' "$WORK/out" || true)"
 done
+code=0; CHAGG_API_KEY=key-x MODULE=api RELEASE_TAG=pkg/api-1.0.0 "$SCRIPTS/upload.sh" release > /dev/null || code=1
+expect "refused: one key for a release of several modules" 1 $code
 expect "nothing sent when refused" "" "$(requests)"
 CHAGG_API_KEYS="api: key-api" CHAGG_API_URL=http://127.0.0.1:1 "$SCRIPTS/upload.sh" staging > "$WORK/out" 2>&1
 expect "chagg down is a warning" 1 "$(grep -c '::warning' "$WORK/out")"
@@ -114,6 +116,19 @@ git switch -qc pr; entry .changes/fix__two.md "Two"; commit two
 expect "single module: the preview has no module name" "## Unreleased" "$("$SCRIPTS/preview.sh" main | grep '^## ')"
 CHAGG_API_KEY=key COMMIT_SHA=abc "$SCRIPTS/upload.sh" staging > /dev/null
 expect "single module: one key" "POST /changelogs key staging abc -" "$(requests)"
+git tag v2.0.0
+expect "notes of the newest tag" $'## 2.0.0\nTwo' "$("$SCRIPTS/notes.sh" v2.0.0 | grep -oE '^## .*|Two|One')"
+expect "notes of an older tag" $'## 1.0.0\nOne' "$("$SCRIPTS/notes.sh" v1.0.0 | grep -oE '^## .*|Two|One')"
+expect "notes of a tag without entries" "" "$("$SCRIPTS/notes.sh" v3.0.0)"
+CHAGG_API_KEY=key RELEASE_TAG=v1.0.0 "$SCRIPTS/upload.sh" release > /dev/null
+expect "an older tag uploads its own release" "POST /changelogs key v1.0.0 - -" "$(requests)"
 expect "single module: tag" $'version=1.0.0\nmodule=.\nmodule_dir=.' "$("$SCRIPTS/resolve-tag.sh" v1.0.0)"
+
+# ── No changes yet, and the deploy report never fails ─────────────────────────
+new_repo empty
+git commit -q --allow-empty -m one
+CHAGG_API_KEY=key "$SCRIPTS/upload.sh" staging > /dev/null; expect "no .changes folder: nothing sent" "" "$(requests)"
+code=0; CHAGG_API_KEY="" "$SCRIPTS/report-deployment.sh" 1.0.0 fly-io "$CHAGG_API_URL" > /dev/null || code=1
+expect "a deploy report without a key is a warning" 0 $code
 
 exit $FAILED

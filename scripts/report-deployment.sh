@@ -4,8 +4,11 @@
 # report is a warning and never fails the workflow.
 set -uo pipefail
 
-VERSION="${1:?}" VIA="${2:?}" API_URL="${3:?}"
-: "${CHAGG_API_KEY:?CHAGG_API_KEY must be set}"
+VERSION="${1:-}" VIA="${2:-}" API_URL="${3:-}"
+if [ -z "$VERSION" ] || [ -z "${CHAGG_API_KEY:-}" ]; then
+  echo "::warning title=chagg deploy tracking failed::The version or the API key is empty. Is the secret set? The workflow continues."
+  exit 0
+fi
 
 RESPONSE=$(mktemp)
 HTTP_CODE=$(curl -sS -o "$RESPONSE" -w '%{http_code}' --max-time 60 \

@@ -92,7 +92,7 @@ Runs when a semver tag is pushed. Generates release notes and exposes them (and 
 **What it does**
 
 1. Downloads chagg.
-2. Finds the module the tag belongs to and runs `chagg generate -n 1 --show-staging=false` there to produce the changelog for the version that was just tagged.
+2. Finds the module the tag belongs to and produces the changelog of exactly that version there.
 3. Exposes the markdown, the clean version string, and the module directory as outputs.
 4. With `api_key`, uploads the release to chagg. What happens next (approval, deploy, notes) follows the project's settings in chagg.
 

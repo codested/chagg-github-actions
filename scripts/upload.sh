@@ -4,9 +4,10 @@
 #
 # Environment:
 #   CHAGG_API_KEYS  one "module: key" per line, for several modules
-#   CHAGG_API_KEY   one key, for a repository with one module (or MODULE)
+#   CHAGG_API_KEY   one key, for a repository with one module
 #   CHAGG_API_URL   chagg service base URL
 #   MODULE          upload this module only (optional)
+#   RELEASE_TAG     release: the tag whose release is uploaded
 #   COMMIT_SHA      staging: the commit a release made in chagg tags (optional)
 #   DEPLOYED_VERSION  report this version as deployed after the upload (optional)
 #
@@ -20,7 +21,7 @@ SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
 WHAT="${1:?usage: upload.sh staging|release|history}"
 case "$WHAT" in
   staging) ARGS=(--only-staging) ;;
-  release) ARGS=(-n 1) ;;
+  release) ARGS=(-n 0 --show-staging=false); : "${RELEASE_TAG:?RELEASE_TAG must be set}" ;;
   history) ARGS=(-n 0) ;;
   *) echo "Unknown upload '$WHAT'" >&2; exit 2 ;;
 esac
@@ -33,7 +34,10 @@ fail() { echo "::error title=chagg upload::$1"; exit 1; }
 trim() { local s="$1"; s="${s#"${s%%[![:space:]]*}"}"; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
 
 MODULES=$(list_modules)
-[ -n "$MODULES" ] || fail "No .changes directory in this repository."
+if [ -z "$MODULES" ]; then
+  echo "No .changes directory in this repository yet, nothing to upload."
+  exit 0
+fi
 NAMES=$(cut -f1 <<< "$MODULES")
 has_module() { grep -qxF -- "$1" <<< "$NAMES"; }
 NAME_LIST=$(paste -sd ',' - <<< "$NAMES" | sed 's/,/, /g')
@@ -54,16 +58,14 @@ if [ -n "$(trim "$CHAGG_API_KEYS")" ]; then
     KEYS="${KEYS}${name}"$'\t'"$(trim "${line#*:}")"$'\n'
   done <<< "$CHAGG_API_KEYS"
 else
-  target="$MODULE"
-  if [ -z "$target" ]; then
-    [ "$(grep -c . <<< "$NAMES")" -eq 1 ] || fail "This repository has several chagg modules ($NAME_LIST), each with its own chagg project. Pass api_keys with one 'module: key' line per module."
-    target="$NAMES"
-  fi
-  KEYS="${target}"$'\t'"${CHAGG_API_KEY}"$'\n'
+  # One key can't tell the projects of several modules apart, also not with
+  # MODULE: it may be another module's.
+  [ "$(grep -c . <<< "$NAMES")" -eq 1 ] || fail "This repository has several chagg modules ($NAME_LIST), each with its own chagg project. Pass api_keys with one 'module: key' line per module."
+  KEYS="${NAMES}"$'\t'"${CHAGG_API_KEY}"$'\n'
 fi
 
 JSON=$(mktemp)
-trap 'rm -f "$JSON" "$JSON.sha"' EXIT
+trap 'rm -f "$JSON" "$JSON.new"' EXIT
 
 while IFS=$'\t' read -r name dir _; do
   [ -z "$MODULE" ] || [ "$name" = "$MODULE" ] || continue
@@ -84,8 +86,17 @@ while IFS=$'\t' read -r name dir _; do
     cd "$dir"
     chagg generate "${ARGS[@]}" --format json > "$JSON"
     if [ "$WHAT" = staging ] && [ -n "${COMMIT_SHA:-}" ]; then
-      jq --arg sha "$COMMIT_SHA" '. + {commit_sha: $sha}' "$JSON" > "$JSON.sha"
-      mv "$JSON.sha" "$JSON"
+      jq --arg sha "$COMMIT_SHA" '. + {commit_sha: $sha}' "$JSON" > "$JSON.new"
+      mv "$JSON.new" "$JSON"
+    fi
+    if [ "$WHAT" = release ]; then
+      # This release only, whatever newer tags the repository has.
+      jq --arg tag "$RELEASE_TAG" '
+        .groups |= map(select(.version == $tag))
+        | [.groups[].types[].entries[].id] as $ids
+        | .resources = [(.resources // [])[] | select(.entry_id | IN($ids[]))]
+      ' "$JSON" > "$JSON.new"
+      mv "$JSON.new" "$JSON"
     fi
     CHAGG_API_KEY="$key" "$SCRIPTS/upload-changelog.sh" "$JSON" "$CHAGG_API_URL"
     "$SCRIPTS/upload-resources.sh" "$JSON" "$key" "$CHAGG_API_URL"
