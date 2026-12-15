@@ -36,14 +36,15 @@ runs:
         GH_TOKEN: ${{ inputs.github_token }}
       run: '"${{ github.action_path }}/../scripts/install-chagg.sh"'
 
-    # On a PR: validate only the change entries this branch adds. On a push:
+    # On a PR: validate only the change entries this branch adds or
+    # changes. On a push:
     # validate everything. Both cover every module of the repository.
-    - name: Validate new change entries (PR)
+    - name: Validate new and changed entries (PR)
       if: github.event_name == 'pull_request'
       shell: bash
       env:
         BASE: origin/${{ github.base_ref }}
-      run: '"${{ github.action_path }}/../scripts/check-new-entries.sh" "$BASE"'
+      run: '"${{ github.action_path }}/../scripts/check-pr-entries.sh" "$BASE"'
 
     - name: Validate all change entries (push)
       if: github.event_name != 'pull_request'
