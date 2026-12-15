@@ -56,28 +56,28 @@ PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR
 new_repo several
 cat > .chagg.yaml <<'YAML'
 modules:
-  - {name: kiosk, changes-dir: app/kiosk/.changes, tag-prefix: kiosk_verifone_}
+  - {name: shop, changes-dir: app/shop/.changes, tag-prefix: my_module_}
   - {name: api, changes-dir: services/api/.changes, tag-prefix: pkg/api-}
 release:
   v-prefix: never
 YAML
-entry app/kiosk/.changes/fix__one.md "Kiosk one"
+entry app/shop/.changes/fix__one.md "Shop one"
 base64 -d <<< "$PNG" > services.png
 entry services/api/.changes/feature__one.md "Api one"
 printf '\n![A screen](shot.png)\n' >> services/api/.changes/feature__one.md
 mv services.png services/api/.changes/shot.png
 commit one
-git tag kiosk_verifone_1.0.0; git tag pkg/api-1.0.0
+git tag my_module_1.0.0; git tag pkg/api-1.0.0
 sleep 1
 git switch -qc pr
-entry app/kiosk/.changes/fix__two.md "Kiosk two"; commit two
-KEYS=$'\n  kiosk: key-kiosk\n  api:key-api  \n'
+entry app/shop/.changes/fix__two.md "Shop two"; commit two
+KEYS=$'\n  shop: key-shop\n  api:key-api  \n'
 
-expect "preview names only the modules the branch adds entries to" "## kiosk" "$("$SCRIPTS/preview.sh" main | grep '^## ')"
-expect "preview shows the entry" 1 "$("$SCRIPTS/preview.sh" main | grep -c "Kiosk two")"
+expect "preview names only the modules the branch adds entries to" "## shop" "$("$SCRIPTS/preview.sh" main | grep '^## ')"
+expect "preview shows the entry" 1 "$("$SCRIPTS/preview.sh" main | grep -c "Shop two")"
 code=0; "$SCRIPTS/check-pr-entries.sh" main > /dev/null || code=1; expect "new entries are valid" 0 $code
 git switch -q main; git switch -qc broken
-printf -- '---\nbump: huge\n---\n\n# Bad\n' > app/kiosk/.changes/fix__bad.md; commit bad
+printf -- '---\nbump: huge\n---\n\n# Bad\n' > app/shop/.changes/fix__bad.md; commit bad
 code=0; "$SCRIPTS/check-pr-entries.sh" main > /dev/null 2>&1 || code=1; expect "a broken entry in a module fails" 1 $code
 # require <labels JSON> prints whether the branch passes the entry check.
 require() {
@@ -89,7 +89,7 @@ expect "a changed entry counts, also a released one" "## api" "$("$SCRIPTS/previ
 expect "a changed entry is enough" pass "$(require '[]')"
 expect "nothing unreleased is said" 1 "$("$SCRIPTS/preview.sh" main | grep -c 'No unreleased changes')"
 git switch -q main; git switch -qc moved
-mkdir app/kiosk/.changes/1.0.0; git mv app/kiosk/.changes/fix__one.md app/kiosk/.changes/1.0.0/; commit moved
+mkdir app/shop/.changes/1.0.0; git mv app/shop/.changes/fix__one.md app/shop/.changes/1.0.0/; commit moved
 expect "a moved entry does not count" "> [!WARNING]" "$("$SCRIPTS/preview.sh" main | head -1)"
 expect "a moved entry is not enough" fail "$(require '[]')"
 git switch -q main; git switch -qc none
@@ -103,14 +103,14 @@ expect "no entries: a warning" "> [!WARNING]" "$("$SCRIPTS/preview.sh" main | he
 git switch -q pr
 
 CHAGG_API_KEYS="$KEYS" COMMIT_SHA=abc "$SCRIPTS/upload.sh" staging > "$WORK/out"
-expect "staging goes to each module's project" $'POST /changelogs key-kiosk staging abc -\nPOST /changelogs key-api none abc -' "$(requests)"
+expect "staging goes to each module's project" $'POST /changelogs key-shop staging abc -\nPOST /changelogs key-api none abc -' "$(requests)"
 expect "keys are not printed" "" "$(grep key- "$WORK/out" || true)"
 CHAGG_API_KEYS="$KEYS" "$SCRIPTS/upload.sh" history > /dev/null
-expect "history with images" $'POST /changelogs key-kiosk staging,kiosk_verifone_1.0.0 - -\nPOST /changelogs key-api pkg/api-1.0.0 - -\nPOST /changelogs/api-1.0.0/resources key-api - - .changes/shot.png' "$(requests)"
+expect "history with images" $'POST /changelogs key-shop staging,my_module_1.0.0 - -\nPOST /changelogs key-api pkg/api-1.0.0 - -\nPOST /changelogs/api-1.0.0/resources key-api - - .changes/shot.png' "$(requests)"
 CHAGG_API_KEYS="$KEYS" MODULE=api RELEASE_TAG=pkg/api-1.0.0 DEPLOYED_VERSION=1.0.0 "$SCRIPTS/upload.sh" release > /dev/null
 expect "a release goes to its module only, and is reported" $'POST /changelogs key-api pkg/api-1.0.0 - -\nPOST /changelogs/api-1.0.0/resources key-api - - .changes/shot.png\nPOST /releases/1.0.0/deployments key-api - - -' "$(requests)"
-CHAGG_API_KEYS=$'kiosk:\napi: key-api' "$SCRIPTS/upload.sh" staging > "$WORK/out"
-expect "an empty key is skipped with a warning" "POST /changelogs key-api none - - 1" "$(requests) $(grep -c '::warning.*kiosk' "$WORK/out")"
+CHAGG_API_KEYS=$'shop:\napi: key-api' "$SCRIPTS/upload.sh" staging > "$WORK/out"
+expect "an empty key is skipped with a warning" "POST /changelogs key-api none - - 1" "$(requests) $(grep -c '::warning.*shop' "$WORK/out")"
 CHAGG_API_KEYS="api: key-api" "$SCRIPTS/upload.sh" staging > /dev/null
 expect "a module without a line is left out" "POST /changelogs key-api none - -" "$(requests)"
 for bad in "KEYS=web: key-x" "KEYS=key-x" "KEY=key-x"; do
@@ -123,7 +123,7 @@ expect "nothing sent when refused" "" "$(requests)"
 CHAGG_API_KEYS="api: key-api" CHAGG_API_URL=http://127.0.0.1:1 "$SCRIPTS/upload.sh" staging > "$WORK/out" 2>&1
 expect "chagg down is a warning" 1 "$(grep -c '::warning' "$WORK/out")"
 
-expect "tag of a module" $'version=1.0.0\nmodule=kiosk\nmodule_dir=app/kiosk' "$("$SCRIPTS/resolve-tag.sh" kiosk_verifone_1.0.0)"
+expect "tag of a module" $'version=1.0.0\nmodule=shop\nmodule_dir=app/shop' "$("$SCRIPTS/resolve-tag.sh" my_module_1.0.0)"
 expect "tag prefix with a slash" $'version=1.0.0\nmodule=api\nmodule_dir=services/api' "$("$SCRIPTS/resolve-tag.sh" pkg/api-v1.0.0)"
 code=0; "$SCRIPTS/resolve-tag.sh" 1.0.0 > /dev/null 2>&1 || code=1; expect "tag of no module" 1 $code
 

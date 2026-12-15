@@ -3,7 +3,7 @@
 # Needs GH_TOKEN. The binary goes to RUNNER_TEMP, so the checkout stays clean.
 set -euo pipefail
 
-VERSION="0.15.0"
+VERSION="0.16.0"
 
 OS=$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')
 case "$RUNNER_ARCH" in
