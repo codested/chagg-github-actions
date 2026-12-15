@@ -13,7 +13,16 @@ branding:
 inputs:
   api_key:
     description: 'chagg project API key (store it as a secret)'
-    required: true
+    required: false
+  api_keys:
+    description: >
+      For repositories with several chagg modules: one "module: key" line per
+      module, each with the API key of its own chagg project. Use it instead
+      of api_key.
+    required: false
+  module:
+    description: 'Upload only this chagg module (default: every module with a key)'
+    required: false
   api_url:
     description: 'chagg service base URL'
     required: false
@@ -26,57 +35,22 @@ inputs:
 runs:
   using: "composite"
   steps:
-    - name: Detect platform
-      id: platform
-      shell: bash
-      run: |
-        OS=$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')
-
-        case "$RUNNER_ARCH" in
-          X64)   ARCH=amd64 ;;
-          ARM64) ARCH=arm64 ;;
-          *) echo "Unsupported architecture: $RUNNER_ARCH"; exit 1 ;;
-        esac
-
-        EXT=""
-        [ "$OS" = "windows" ] && EXT=".exe"
-
-        echo "os=$OS"     >> "$GITHUB_OUTPUT"
-        echo "arch=$ARCH" >> "$GITHUB_OUTPUT"
-        echo "ext=$EXT"   >> "$GITHUB_OUTPUT"
-
     - name: Install chagg
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github_token }}
-      run: |
-        OS="${{ steps.platform.outputs.os }}"
-        ARCH="${{ steps.platform.outputs.arch }}"
-        EXT="${{ steps.platform.outputs.ext }}"
+      run: '"${{ github.action_path }}/../scripts/install-chagg.sh"'
 
-        gh release download "0.14.3" \
-          --repo codested/chagg \
-          --pattern "chagg-${OS}-${ARCH}${EXT}" \
-          --output chagg
-        chmod +x chagg
-        echo "$PWD" >> "$GITHUB_PATH"
-
-    - name: Generate full history
-      shell: bash
-      run: chagg generate -n 0 --format json > chagg-history.json
-
-    - name: Upload changelog
+    - name: Upload the full history
       shell: bash
       env:
         CHAGG_API_KEY: ${{ inputs.api_key }}
+        CHAGG_API_KEYS: ${{ inputs.api_keys }}
         CHAGG_API_URL: ${{ inputs.api_url }}
+        MODULE: ${{ inputs.module }}
       run: |
-        "${{ github.action_path }}/../scripts/upload-changelog.sh" chagg-history.json "$CHAGG_API_URL"
-
-    - name: Upload images
-      shell: bash
-      env:
-        CHAGG_API_KEY: ${{ inputs.api_key }}
-        CHAGG_API_URL: ${{ inputs.api_url }}
-      run: |
-        "${{ github.action_path }}/../scripts/upload-resources.sh" chagg-history.json "$CHAGG_API_KEY" "$CHAGG_API_URL"
+        if [ -z "$CHAGG_API_KEY$CHAGG_API_KEYS" ]; then
+          echo "::error title=chagg sync::Pass api_key, or api_keys for several modules. Is the secret set?"
+          exit 1
+        fi
+        "${{ github.action_path }}/../scripts/upload.sh" history

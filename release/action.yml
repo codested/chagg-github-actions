@@ -5,6 +5,12 @@ description: >
   Requires a full git history (fetch-depth: 0) in the calling workflow.
 
 inputs:
+  tag:
+    description: >
+      The release tag. Defaults to the tag that started the workflow; pass it
+      when the workflow creates the tag itself.
+    required: false
+    default: ${{ github.ref_name }}
   github_token:
     description: 'GitHub token used to download the chagg CLI binary'
     required: false
@@ -13,6 +19,12 @@ inputs:
     description: >
       chagg project API key (chagg_sk_…). When set, the release changelog
       is uploaded to the chagg service.
+    required: false
+  api_keys:
+    description: >
+      For repositories with several chagg modules: one "module: key" line per
+      module, each with the API key of its own chagg project. Only the
+      module the tag belongs to is uploaded. Use it instead of api_key.
     required: false
   api_url:
     description: 'chagg service base URL'
@@ -41,140 +53,59 @@ outputs:
       (e.g. "lib/msal-browser" for a module whose .changes dir is
       "lib/msal-browser/.changes"). "." for the root module.
     value: ${{ steps.parse.outputs.module_dir }}
+  module:
+    description: 'Name of the released module; "." for a root module without a name'
+    value: ${{ steps.parse.outputs.module }}
 
 runs:
   using: "composite"
   steps:
-    # ── install ──────────────────────────────────────────────────────────────
-
-    - name: Detect platform
-      id: platform
-      shell: bash
-      run: |
-        OS=$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')
-
-        case "$RUNNER_ARCH" in
-          X64)   ARCH=amd64 ;;
-          ARM64) ARCH=arm64 ;;
-          *) echo "Unsupported architecture: $RUNNER_ARCH"; exit 1 ;;
-        esac
-
-        EXT=""
-        [ "$OS" = "windows" ] && EXT=".exe"
-
-        echo "os=$OS"     >> "$GITHUB_OUTPUT"
-        echo "arch=$ARCH" >> "$GITHUB_OUTPUT"
-        echo "ext=$EXT"   >> "$GITHUB_OUTPUT"
-
     - name: Install chagg
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github_token }}
+      run: '"${{ github.action_path }}/../scripts/install-chagg.sh"'
+
+    - name: Find the released module
+      id: parse
+      shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
       run: |
-        OS="${{ steps.platform.outputs.os }}"
-        ARCH="${{ steps.platform.outputs.arch }}"
-        EXT="${{ steps.platform.outputs.ext }}"
+        # A tag made after the checkout (e.g. by gh release create) is not
+        # here yet, and chagg assigns entries to versions from the tags.
+        if ! git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then
+          git fetch --quiet origin "refs/tags/$TAG:refs/tags/$TAG" || {
+            echo "::error title=chagg release::Tag '$TAG' not found. Run this action on a tag push or pass the tag input."
+            exit 1
+          }
+        fi
+        "${{ github.action_path }}/../scripts/resolve-tag.sh" "$TAG" >> "$GITHUB_OUTPUT"
 
-        gh release download "0.14.3" \
-          --repo codested/chagg \
-          --pattern "chagg-${OS}-${ARCH}${EXT}" \
-          --output chagg
-        chmod +x chagg
-        echo "$PWD" >> "$GITHUB_PATH"
-
-    # ── changelog ────────────────────────────────────────────────────────────
-
-    # Generate the changelog section for the most recently tagged release.
-    # -n 1 --no-show-staging shows exactly the version that was just tagged.
-    # The first two lines ("# Changelog" + blank line) are stripped so the
-    # output starts directly with the "## vX.Y.Z" version heading.
+    # The changelog section of the released version.
     - name: Generate release notes
       id: generate
       shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
+        MODULE_DIR: ${{ steps.parse.outputs.module_dir }}
       run: |
-        chagg generate -n 1 --show-staging false | tail -n +3 > release-notes.md
+        SCRIPTS="$(cd "${{ github.action_path }}/../scripts" && pwd)"
+        NOTES=$(cd "$MODULE_DIR" && "$SCRIPTS/notes.sh" "$TAG")
         {
           echo 'changelog<<CHAGG_CHANGELOG_DELIM'
-          cat release-notes.md
+          printf '%s\n' "$NOTES"
           echo 'CHAGG_CHANGELOG_DELIM'
         } >> "$GITHUB_OUTPUT"
 
-    # ── version + module dir ──────────────────────────────────────────────────
-
-    # Parse the git tag to extract:
-    #   version    – semver without any "v" or module tag-prefix
-    #   module_dir – repo-relative directory of the module ("." for root)
-    - name: Parse tag
-      id: parse
-      shell: bash
-      run: |
-        TAG="${{ github.ref_name }}"
-
-        # Collect module infos; handles repos with no .changes (returns [])
-        chagg config modules --format json > modules.json
-
-        # Find the module whose tag_prefix is a non-empty prefix of TAG,
-        # preferring the longest match (most specific module wins).
-        MATCH=$(jq -r --arg tag "$TAG" '
-          [ .modules[] | select(.tag_prefix != "" and ($tag | startswith(.tag_prefix))) ]
-          | sort_by(.tag_prefix | length) | reverse | first // empty
-        ' modules.json)
-
-        if [ -n "$MATCH" ]; then
-          TAG_PREFIX=$(echo "$MATCH" | jq -r '.tag_prefix')
-          CHANGES_DIR=$(echo "$MATCH" | jq -r '.changes_dir')
-          # Module dir is the parent of .changes (strip trailing "/.changes")
-          MODULE_DIR=$(dirname "$CHANGES_DIR")
-          [ "$MODULE_DIR" = "." ] && MODULE_DIR="."
-          # Strip module prefix, then strip optional leading "v"
-          VERSION=$(echo "$TAG" | sed "s|^${TAG_PREFIX}||" | sed 's|^v||')
-        else
-          MODULE_DIR="."
-          VERSION=$(echo "$TAG" | sed 's|^v||')
-        fi
-
-        echo "version=$VERSION"       >> "$GITHUB_OUTPUT"
-        echo "module_dir=$MODULE_DIR" >> "$GITHUB_OUTPUT"
-
-    # ── Upload release changelog to chagg service ────────────────────────────
-
-    - name: Upload release changelog
-      if: inputs.api_key != ''
+    - name: Upload the release to chagg
+      if: inputs.api_key != '' || inputs.api_keys != ''
       shell: bash
       env:
         CHAGG_API_KEY: ${{ inputs.api_key }}
+        CHAGG_API_KEYS: ${{ inputs.api_keys }}
         CHAGG_API_URL: ${{ inputs.api_url }}
-      run: |
-        chagg generate -n 1 --format json > release.json
-        "${{ github.action_path }}/../scripts/upload-changelog.sh" release.json "$CHAGG_API_URL"
-
-    - name: Upload resources
-      if: inputs.api_key != ''
-      shell: bash
-      env:
-        CHAGG_API_KEY: ${{ inputs.api_key }}
-        CHAGG_API_URL: ${{ inputs.api_url }}
-      run: |
-        "${{ github.action_path }}/../scripts/upload-resources.sh" release.json "$CHAGG_API_KEY" "$CHAGG_API_URL"
-
-    - name: Mark release as deployed
-      if: inputs.api_key != '' && inputs.auto_deploy == 'true'
-      shell: bash
-      env:
-        CHAGG_API_KEY: ${{ inputs.api_key }}
-        CHAGG_API_URL: ${{ inputs.api_url }}
-        VERSION: ${{ steps.parse.outputs.version }}
-      run: |
-        HTTP_CODE=$(curl -sS -o /tmp/deploy-response.json -w '%{http_code}' --max-time 60 \
-          -X POST \
-          -H 'Content-Type: application/json' \
-          -H "Authorization: Bearer ${CHAGG_API_KEY}" \
-          -d '{"via": "github-action"}' \
-          "${CHAGG_API_URL}/releases/${VERSION}/deployments") || HTTP_CODE="000"
-
-        if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
-          echo "Marked v${VERSION} as deployed"
-        else
-          echo "::warning title=chagg deploy tracking failed::Could not mark v${VERSION} as deployed (HTTP $HTTP_CODE). The workflow continues."
-          cat /tmp/deploy-response.json 2>/dev/null || true
-        fi
+        MODULE: ${{ steps.parse.outputs.module }}
+        RELEASE_TAG: ${{ inputs.tag }}
+        DEPLOYED_VERSION: ${{ inputs.auto_deploy == 'true' && steps.parse.outputs.version || '' }}
+      run: '"${{ github.action_path }}/../scripts/upload.sh" release'

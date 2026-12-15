@@ -37,7 +37,7 @@ Runs on every push / pull request to keep change entries tidy and visible.
 
 **What it does**
 
-- **On pull requests** — validates only the new `.changes/` files introduced by the PR (so pre-existing issues don't block unrelated work), then posts (or updates) a sticky PR comment showing the full staging changelog preview. If no change entries were added, a warning comment is posted instead.
+- **On pull requests** — validates only the new change entries introduced by the PR (so pre-existing issues don't block unrelated work), then posts (or updates) a sticky PR comment showing the unreleased changes of the modules it adds entries to. If no change entries were added, a warning comment is posted instead.
 - **On default-branch pushes** — validates all change entries.
 - **With `api_key`, on pushes** — uploads the staging changes to chagg. The upload carries the next version chagg computes (`next_version`, chagg CLI 0.15.0 and later) and, on the default branch only, the commit it ran on (`commit_sha`). An admin can release exactly that commit from chagg; see the [`tag` action](#tag-action).
 
@@ -48,6 +48,7 @@ Runs on every push / pull request to keep change entries tidy and visible.
 | `github_token` | no | `github.token` | Token used to post / update PR comments |
 | `pr_comment` | no | `true` | Set to `false` to disable the PR comment |
 | `api_key` | no | | chagg project API key; when set, staging changes are uploaded on pushes |
+| `api_keys` | no | | One `module: key` line per module, for [several modules](#several-modules-in-one-repository) |
 | `api_url` | no | `https://api.chagg.dev` | chagg service base URL |
 
 ### Permissions
@@ -91,7 +92,7 @@ Runs when a semver tag is pushed. Generates release notes and exposes them (and 
 **What it does**
 
 1. Downloads chagg.
-2. Runs `chagg generate -n 1 --no-show-staging` to produce the changelog for the version that was just tagged.
+2. Finds the module the tag belongs to and produces the changelog of exactly that version there.
 3. Exposes the markdown, the clean version string, and the module directory as outputs.
 4. With `api_key`, uploads the release to chagg. What happens next (approval, deploy, notes) follows the project's settings in chagg.
 
@@ -102,6 +103,8 @@ Runs when a semver tag is pushed. Generates release notes and exposes them (and 
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
 | `github_token` | no | `github.token` | Token passed to chagg download step |
+| `tag` | no | the tag that started the workflow | The release tag. Pass it when the workflow makes the tag itself, e.g. with `gh release create`; the action fetches it |
+| `api_keys` | no | | One `module: key` line per module, for [several modules](#several-modules-in-one-repository) |
 | `api_key` | no | | chagg project API key; when set, the release and its images are uploaded to chagg (`release.uploaded`) |
 | `api_url` | no | `https://api.chagg.dev` | chagg service base URL |
 | `auto_deploy` | no | `false` | With `api_key`: report the release as deployed right after the upload, for workflows that deploy before this step |
@@ -112,6 +115,7 @@ Runs when a semver tag is pushed. Generates release notes and exposes them (and 
 |------|-------------|
 | `changelog` | Changelog markdown for this release (the version section, without the top-level `# Changelog` heading) |
 | `version` | Clean semver without any leading `v` or module tag-prefix (e.g. tag `msal-browser-v1.4.0` → `1.4.0`) |
+| `module` | Name of the released module. `.` for a root module without a name |
 | `module_dir` | Repo-relative directory of the released module (e.g. `lib/msal-browser`). `.` for the root module |
 
 ### Usage
@@ -248,7 +252,9 @@ Uploads the full changelog history to chagg, with the images that change entries
 
 | Input | Required | Default | Description |
 |---|---|---|---|
-| `api_key` | yes | | chagg project API key, stored as a secret |
+| `api_key` | yes, or `api_keys` | | chagg project API key, stored as a secret |
+| `api_keys` | | | One `module: key` line per module, for [several modules](#several-modules-in-one-repository) |
+| `module` | no | every module with a key | Upload only this module |
 | `api_url` | no | `https://api.chagg.dev` | chagg service base URL |
 
 ### Usage
@@ -271,11 +277,27 @@ jobs:
           api_key: ${{ secrets.CHAGG_API_KEY }}
 ```
 
-## Multi-module repositories
+## Several modules in one repository
 
-Both actions support monorepos automatically via `chagg config modules`. Each module is identified by its `.changes/` directory and `tag-prefix` from `.chagg.yaml`. No extra configuration is required — chagg resolves modules from the repository layout.
+A repository with several chagg modules (see [Multi-module repos](https://chagg.dev/docs/multi-module)) has one chagg project per module, each with its own API key. Pass them as `api_keys`, one `module: key` line per module, in place of `api_key`:
 
-For the `release` action, the action determines which module is being released by finding the module whose `tag-prefix` is a prefix of the pushed tag (longest match wins), then strips that prefix (and any leading `v`) to produce the clean `version` output.
+```yaml
+      - uses: codested/chagg-github-actions/ci@0
+        with:
+          api_keys: |
+            api: ${{ secrets.CHAGG_API_KEY_API }}
+            web: ${{ secrets.CHAGG_API_KEY_WEB }}
+```
+
+The names are the module names of `chagg config modules`. No other setup is needed:
+
+- `ci` checks the entries of every module, previews the modules a pull request adds entries to in one comment, and uploads each module to its own project.
+- `release` finds the module by the tag prefix (the longest match wins), and writes the notes of, and uploads, only that module.
+- `sync` uploads every module, or only the one named in `module`.
+
+A module without a line is not uploaded. A name that is not a module of the repository fails the step. An empty key (a secret that isn't set) is skipped with a warning.
+
+The `tag` and `deploy` actions work on one project each; see [Monorepos](#monorepos).
 
 ---
 

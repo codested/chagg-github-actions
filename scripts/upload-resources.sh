@@ -172,14 +172,16 @@ for version in $VERSIONS; do
     continue
   fi
 
+  # chagg finds the release by the version at the end of its tag, so a tag
+  # prefix with a slash (pkg/v1.2.0) can be cut to keep the URL in one piece.
   HTTP_CODE=$(curl -sS -o /tmp/resource-response.json -w '%{http_code}' \
     -X POST \
     -H "Authorization: Bearer ${API_KEY}" \
     "${CURL_ARGS[@]}" \
-    "${API_URL}/changelogs/${version}/resources" 2>/dev/null) || true
+    "${API_URL}/changelogs/${version##*/}/resources" 2>/dev/null) || true
 
   if [ -n "$HTTP_CODE" ] && [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
-    echo "  version ${version}: uploaded ${#CURL_ARGS[@]} file(s)"
+    echo "  version ${version}: uploaded $((${#CURL_ARGS[@]} / 2)) file(s)"
   else
     echo "::warning::Resource upload failed for version ${version} (HTTP ${HTTP_CODE:-unknown})"
     cat /tmp/resource-response.json 2>/dev/null || true
