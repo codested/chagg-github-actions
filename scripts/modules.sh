@@ -17,3 +17,11 @@ list_modules() {
 pr_entries() {
   git diff --name-only -M --diff-filter=AM "$1...HEAD" -- "$2/.changes" | grep '\.md$' || true
 }
+
+# skip_label prints the first of the pull request's labels (PR_LABELS, a JSON
+# list) that is one of SKIP_LABELS, or nothing.
+skip_label() {
+  jq -rn --arg labels "${PR_LABELS:-null}" --arg skip "${SKIP_LABELS:-}" '
+    [$skip | splits("[,\n]") | gsub("^\\s+|\\s+$"; "") | select(. != "")] as $skip
+    | first(($labels | fromjson // [])[] | select(IN($skip[]))) // empty'
+}

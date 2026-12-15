@@ -47,6 +47,8 @@ Runs on every push / pull request to keep change entries tidy and visible.
 |------|----------|---------|-------------|
 | `github_token` | no | `github.token` | Token used to post / update PR comments |
 | `pr_comment` | no | `true` | Set to `false` to disable the PR comment |
+| `require_entry` | no | `false` | Set to `true` to fail pull requests without a change entry; see [Require a change entry](#require-a-change-entry) |
+| `skip_labels` | no | `no-changelog` | Labels that mark a pull request as needing no entry, separated by commas or new lines |
 | `api_key` | no | | chagg project API key; when set, staging changes are uploaded on pushes |
 | `api_keys` | no | | One `module: key` line per module, for [several modules](#several-modules-in-one-repository) |
 | `api_url` | no | `https://api.chagg.dev` | chagg service base URL |
@@ -54,6 +56,24 @@ Runs on every push / pull request to keep change entries tidy and visible.
 ### Permissions
 
 The workflow needs `pull-requests: write` to post PR comments.
+
+### Require a change entry
+
+With `require_entry: true`, a pull request that neither adds nor changes a change entry fails. Changing an existing entry is enough; only moving one to another folder is not. A pull request with one of the `skip_labels` passes without an entry.
+
+Let the workflow also run when a label changes, so that adding the label clears the failure:
+
+```yaml
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+# …
+      - uses: codested/chagg-github-actions/ci@0
+        with:
+          require_entry: true
+          skip_labels: no-changelog, dependencies
+```
 
 ### Usage
 

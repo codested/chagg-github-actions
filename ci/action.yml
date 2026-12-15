@@ -12,6 +12,18 @@ inputs:
     description: 'Post or update a PR comment with the changelog preview'
     required: false
     default: 'true'
+  require_entry:
+    description: >
+      Fail on a pull request that adds and changes no change entry, unless it
+      has one of the skip_labels.
+    required: false
+    default: 'false'
+  skip_labels:
+    description: >
+      Labels that mark a pull request as needing no change entry, separated by
+      commas or new lines.
+    required: false
+    default: 'no-changelog'
   api_key:
     description: >
       chagg project API key (chagg_sk_…). When set, staging changes are
@@ -36,9 +48,8 @@ runs:
         GH_TOKEN: ${{ inputs.github_token }}
       run: '"${{ github.action_path }}/../scripts/install-chagg.sh"'
 
-    # On a PR: validate only the change entries this branch adds or
-    # changes. On a push:
-    # validate everything. Both cover every module of the repository.
+    # On a PR: validate only the change entries this branch adds or changes.
+    # On a push: validate everything. Both cover every module.
     - name: Validate new and changed entries (PR)
       if: github.event_name == 'pull_request'
       shell: bash
@@ -56,6 +67,8 @@ runs:
       shell: bash
       env:
         BASE: origin/${{ github.base_ref }}
+        PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        SKIP_LABELS: ${{ inputs.skip_labels }}
       run: '"${{ github.action_path }}/../scripts/preview.sh" "$BASE" > "$RUNNER_TEMP/chagg-comment.md"'
 
     # Create or update the bot comment. A hidden marker keeps idempotent
@@ -95,6 +108,16 @@ runs:
               body,
             });
           }
+
+    # After the comment, so the pull request says what is missing.
+    - name: Require a change entry
+      if: github.event_name == 'pull_request' && inputs.require_entry == 'true'
+      shell: bash
+      env:
+        BASE: origin/${{ github.base_ref }}
+        PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        SKIP_LABELS: ${{ inputs.skip_labels }}
+      run: '"${{ github.action_path }}/../scripts/require-entry.sh" "$BASE"'
 
     # On the default branch, tell chagg which commit the changes are from:
     # releasing them from chagg tags exactly this commit. Other branches

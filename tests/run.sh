@@ -79,14 +79,26 @@ code=0; "$SCRIPTS/check-pr-entries.sh" main > /dev/null || code=1; expect "new e
 git switch -q main; git switch -qc broken
 printf -- '---\nbump: huge\n---\n\n# Bad\n' > app/kiosk/.changes/fix__bad.md; commit bad
 code=0; "$SCRIPTS/check-pr-entries.sh" main > /dev/null 2>&1 || code=1; expect "a broken entry in a module fails" 1 $code
+# require <labels JSON> prints whether the branch passes the entry check.
+require() {
+  if PR_LABELS="$1" SKIP_LABELS=$'no-changelog, my deps\n  bot' "$SCRIPTS/require-entry.sh" main > "$WORK/out"; then echo pass; else echo fail; fi
+}
 git switch -q main; git switch -qc changed
 printf 'A correction.\n' >> services/api/.changes/feature__one.md; commit changed
 expect "a changed entry counts, also a released one" "## api" "$("$SCRIPTS/preview.sh" main | grep '^## ')"
+expect "a changed entry is enough" pass "$(require '[]')"
 expect "nothing unreleased is said" 1 "$("$SCRIPTS/preview.sh" main | grep -c 'No unreleased changes')"
 git switch -q main; git switch -qc moved
 mkdir app/kiosk/.changes/1.0.0; git mv app/kiosk/.changes/fix__one.md app/kiosk/.changes/1.0.0/; commit moved
 expect "a moved entry does not count" "> [!WARNING]" "$("$SCRIPTS/preview.sh" main | head -1)"
+expect "a moved entry is not enough" fail "$(require '[]')"
 git switch -q main; git switch -qc none
+expect "no entries, no label: fails" fail "$(require '[]')"
+expect "the error names the labels" 1 "$(grep -c 'label the pull request no-changelog or my deps or bot' "$WORK/out")"
+expect "no entries, another label: fails" fail "$(require '["deps"]')"
+expect "no entries, a skip label: passes" pass "$(require '["ui","my deps"]')"
+# shellcheck disable=SC2016 # backticks are markdown
+expect "the preview says the label excuses it" 'No change entry needed: this PR has the label `bot`.' "$(PR_LABELS='["bot"]' SKIP_LABELS=bot "$SCRIPTS/preview.sh" main)"
 expect "no entries: a warning" "> [!WARNING]" "$("$SCRIPTS/preview.sh" main | head -1)"
 git switch -q pr
 

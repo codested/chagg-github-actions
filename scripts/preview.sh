@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # preview.sh <base-ref> — print the pull request comment: the unreleased
 # changes of every module the pull request adds or changes entries of, or a
-# warning when there are none. With several modules each section is named after its module.
+# warning when there are none and no label (PR_LABELS, SKIP_LABELS) excuses it.
+# With several modules each section is named after its module.
 set -euo pipefail
 # shellcheck source=scripts/modules.sh
 . "$(dirname "$0")/modules.sh"
@@ -25,7 +26,10 @@ while IFS=$'\t' read -r name dir _; do
   printf '%s\n\n' "$SECTION"
 done <<< "$MODULES"
 
-if [ "$FOUND" = false ]; then
+LABEL=$(skip_label)
+if [ "$FOUND" = false ] && [ -n "$LABEL" ]; then
+  echo "No change entry needed: this PR has the label \`$LABEL\`."
+elif [ "$FOUND" = false ]; then
   # shellcheck disable=SC2016 # backticks are markdown
   printf '%s\n' \
     '> [!WARNING]' \

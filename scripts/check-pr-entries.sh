@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # check-pr-entries.sh <base-ref> — validate the change entries a pull request
-# adds or changes, in every module. Other entries are left alone, so a problem in one of
-# them doesn't block unrelated work.
+# adds or changes, in every module. Other entries are left alone, so a problem
+# in one of them doesn't block unrelated work.
 set -euo pipefail
 # shellcheck source=scripts/modules.sh
 . "$(dirname "$0")/modules.sh"

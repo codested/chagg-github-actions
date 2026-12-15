@@ -35,6 +35,8 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./ci
+        with:
+          require_entry: true
       - uses: ./release
         id: release
         with:
