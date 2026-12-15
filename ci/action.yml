@@ -1,7 +1,7 @@
 name: 'Verify and preview changes'
 description: >
   Validates change entries, posts a changelog preview comment on PRs, and
-  notifies Slack when new changes land on the default branch.
+  uploads the unreleased changes to chagg on pushes.
 
 inputs:
   github_token:
@@ -15,7 +15,13 @@ inputs:
   api_key:
     description: >
       chagg project API key (chagg_sk_…). When set, staging changes are
-      uploaded to the chagg service on every default-branch push.
+      uploaded to the chagg service on every push.
+    required: false
+  api_keys:
+    description: >
+      For repositories with several chagg modules: one "module: key" line per
+      module, each with the API key of its own chagg project. Use it instead
+      of api_key.
     required: false
   api_url:
     description: 'chagg service base URL'
@@ -24,115 +30,32 @@ inputs:
 runs:
   using: "composite"
   steps:
-    # ── install ──────────────────────────────────────────────────────────────
-
-    - name: Detect platform
-      id: platform
-      shell: bash
-      run: |
-        OS=$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')
-
-        case "$RUNNER_ARCH" in
-          X64)   ARCH=amd64 ;;
-          ARM64) ARCH=arm64 ;;
-          *) echo "Unsupported architecture: $RUNNER_ARCH"; exit 1 ;;
-        esac
-
-        EXT=""
-        [ "$OS" = "windows" ] && EXT=".exe"
-
-        echo "os=$OS"     >> "$GITHUB_OUTPUT"
-        echo "arch=$ARCH" >> "$GITHUB_OUTPUT"
-        echo "ext=$EXT"   >> "$GITHUB_OUTPUT"
-
     - name: Install chagg
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github_token }}
-      run: |
-        OS="${{ steps.platform.outputs.os }}"
-        ARCH="${{ steps.platform.outputs.arch }}"
-        EXT="${{ steps.platform.outputs.ext }}"
+      run: '"${{ github.action_path }}/../scripts/install-chagg.sh"'
 
-        gh release download "0.15.0" \
-          --repo codested/chagg \
-          --pattern "chagg-${OS}-${ARCH}${EXT}" \
-          --output chagg
-        chmod +x chagg
-        echo "$PWD" >> "$GITHUB_PATH"
-
-    # ── validate ─────────────────────────────────────────────────────────────
-
-    # On a PR: validate only the new change files added by this branch so that
-    # pre-existing issues in older entries don't block unrelated work.
-    # On the default branch (push): validate everything.
+    # On a PR: validate only the change entries this branch adds. On a push:
+    # validate everything. Both cover every module of the repository.
     - name: Validate new change entries (PR)
       if: github.event_name == 'pull_request'
       shell: bash
-      run: |
-        # Only markdown files are entries; images next to them are resources.
-        NEW_FILES=$(git diff --name-only --diff-filter=A \
-          "origin/${{ github.base_ref }}...HEAD" -- '.changes/' | grep '\.md$' || true)
-
-        if [ -n "$NEW_FILES" ]; then
-          # shellcheck disable=SC2086
-          chagg check $NEW_FILES
-        else
-          echo "No new .changes files in this PR — skipping per-file check."
-        fi
+      env:
+        BASE: origin/${{ github.base_ref }}
+      run: '"${{ github.action_path }}/../scripts/check-new-entries.sh" "$BASE"'
 
     - name: Validate all change entries (push)
       if: github.event_name != 'pull_request'
       shell: bash
       run: chagg check
 
-    # ── PR preview comment ───────────────────────────────────────────────────
-
-    # Discover all .changes directories in the repo. For a single-module
-    # repo this returns one entry; for monorepos it returns all modules.
-    - name: Detect new change entries
-      id: diff
+    - name: Write the changelog preview
       if: github.event_name == 'pull_request' && inputs.pr_comment == 'true'
       shell: bash
-      run: |
-        chagg config modules --format json > modules.json
-
-        has_new=false
-        while IFS= read -r dir; do
-          new_files=$(git diff --name-only --diff-filter=A \
-            "origin/${{ github.base_ref }}...HEAD" -- "$dir" | grep '\.md$' || true)
-          [ -n "$new_files" ] && has_new=true && break
-        done < <(jq -r '.modules[].changes_dir' modules.json)
-
-        echo "has_new=$has_new" >> "$GITHUB_OUTPUT"
-
-    # Generate the full staging preview when this PR contains new entries.
-    # For multi-module repos this shows staging across all modules.
-    - name: Generate staging preview
-      if: >-
-        github.event_name == 'pull_request' &&
-        inputs.pr_comment == 'true' &&
-        steps.diff.outputs.has_new == 'true'
-      shell: bash
-      run: |
-        # Strip the top-level "# Changelog" header so the version/type
-        # headings (## / ###) sit at a sensible level inside the PR comment.
-        chagg generate --only-staging | tail -n +3 > comment-body.md
-
-    # No new entries found: write a standard warning block instead.
-    - name: Write no-changes warning
-      if: >-
-        github.event_name == 'pull_request' &&
-        inputs.pr_comment == 'true' &&
-        steps.diff.outputs.has_new != 'true'
-      shell: bash
-      run: |
-        printf '%s\n' \
-          '> [!WARNING]' \
-          '> **No change entries detected.**' \
-          '> This PR does not add any files to a `.changes/` directory.' \
-          '> If it includes user-facing changes, please run `chagg add <name> --type <type>`.' \
-          > comment-body.md
+      env:
+        BASE: origin/${{ github.base_ref }}
+      run: '"${{ github.action_path }}/../scripts/preview.sh" "$BASE" > "$RUNNER_TEMP/chagg-comment.md"'
 
     # Create or update the bot comment. A hidden marker keeps idempotent
     # updates working across pushes to the same PR.
@@ -143,7 +66,7 @@ runs:
         github-token: ${{ inputs.github_token }}
         script: |
           const fs = require('fs');
-          const preview = fs.readFileSync('comment-body.md', 'utf8').trim();
+          const preview = fs.readFileSync(`${process.env.RUNNER_TEMP}/chagg-comment.md`, 'utf8').trim();
 
           const marker = '<!-- chagg-pr-preview -->';
           const body   = `${marker}\n> 📋 **Changelog preview** — _generated by [chagg](https://github.com/codested/chagg)_\n\n${preview}`;
@@ -172,31 +95,15 @@ runs:
             });
           }
 
-    # ── Upload staging changes to chagg service ──────────────────────────────
-
+    # On the default branch, tell chagg which commit the changes are from:
+    # releasing them from chagg tags exactly this commit. Other branches
+    # upload without it, so they can't be released from chagg.
     - name: Upload staging changes
-      if: github.event_name == 'push' && inputs.api_key != ''
+      if: github.event_name == 'push' && (inputs.api_key != '' || inputs.api_keys != '')
       shell: bash
       env:
         CHAGG_API_KEY: ${{ inputs.api_key }}
+        CHAGG_API_KEYS: ${{ inputs.api_keys }}
         CHAGG_API_URL: ${{ inputs.api_url }}
-        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-      run: |
-        chagg generate --only-staging --format json > staging.json 2>/dev/null
-        # On the default branch, tell chagg which commit these staging changes
-        # are from: releasing them from chagg tags exactly this commit. Other
-        # branches upload without it, so they can't be released from chagg.
-        if [ "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH" ]; then
-          jq --arg sha "$GITHUB_SHA" '. + {commit_sha: $sha}' staging.json > staging.with-sha.json
-          mv staging.with-sha.json staging.json
-        fi
-        "${{ github.action_path }}/../scripts/upload-changelog.sh" staging.json "$CHAGG_API_URL"
-
-    - name: Upload resources
-      if: github.event_name == 'push' && inputs.api_key != ''
-      shell: bash
-      env:
-        CHAGG_API_KEY: ${{ inputs.api_key }}
-        CHAGG_API_URL: ${{ inputs.api_url }}
-      run: |
-        "${{ github.action_path }}/../scripts/upload-resources.sh" staging.json "$CHAGG_API_KEY" "$CHAGG_API_URL"
+        COMMIT_SHA: ${{ github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch' && github.sha || '' }}
+      run: '"${{ github.action_path }}/../scripts/upload.sh" staging'

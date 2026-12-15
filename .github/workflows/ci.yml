@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test the action scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install chagg
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/install-chagg.sh
+      - name: Lint
+        run: shellcheck -x scripts/*.sh tests/run.sh
+      - name: Test
+        run: tests/run.sh

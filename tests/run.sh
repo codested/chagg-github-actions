@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# run.sh — test the scripts behind the actions: a repository with two modules,
+# one with a single module, and a local server in place of chagg.
+# Needs chagg, jq and python3.
+set -euo pipefail
+
+SCRIPTS="$(cd "$(dirname "$0")/../scripts" && pwd)"
+WORK=$(mktemp -d)
+export LOG="$WORK/requests"
+touch "$LOG"
+
+cat > "$WORK/server.py" <<'PY'
+# Logs "<method> <path> <key> <releases> <commit> <files>" per request.
+import http.server, json, os, re
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        groups = commit = "-"
+        if self.path == "/changelogs":
+            doc = json.loads(body)
+            groups = ",".join(g["version"] for g in doc["groups"]) or "none"
+            commit = doc.get("commit_sha", "-")
+        files = ",".join(f.decode() for f in re.findall(rb'filename="([^"]+)"', body)) or "-"
+        key = self.headers["Authorization"].removeprefix("Bearer ")
+        with open(os.environ["LOG"], "a") as f:
+            print("POST", self.path, key, groups, commit, files, file=f)
+        self.send_response(204); self.end_headers()
+    def log_message(self, *a): pass
+s = http.server.HTTPServer(("127.0.0.1", 0), H)
+open(os.environ["LOG"] + ".port", "w").write(str(s.server_port))
+s.serve_forever()
+PY
+python3 "$WORK/server.py" & SERVER=$!
+trap 'kill $SERVER; rm -rf "$WORK"' EXIT
+until [ -s "$LOG.port" ]; do sleep 0.1; done
+CHAGG_API_URL="http://127.0.0.1:$(cat "$LOG.port")"; export CHAGG_API_URL
+
+FAILED=0
+# expect <what> <wanted> <got>
+expect() {
+  if [ "$2" = "$3" ]; then echo "ok    $1"; else
+    FAILED=1; printf 'FAIL  %s\n--- wanted\n%s\n--- got\n%s\n' "$1" "$2" "$3"
+  fi
+}
+# requests prints what the server got since the last call.
+requests() { cat "$LOG"; : > "$LOG"; }
+commit() { git add -A; git commit -qm "$1"; }
+new_repo() {
+  mkdir "$WORK/$1"; cd "$WORK/$1"
+  git init -q -b main .; git config user.email t@example.com; git config user.name t; git config commit.gpgsign false; git config tag.gpgsign false
+}
+entry() { mkdir -p "$(dirname "$1")"; printf '# %s\n\nMore about it.\n' "$2" > "$1"; }
+PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+
+# ── Two modules, no root module ──────────────────────────────────────────────
+new_repo several
+cat > .chagg.yaml <<'YAML'
+modules:
+  - {name: kiosk, changes-dir: app/kiosk/.changes, tag-prefix: kiosk_verifone_}
+  - {name: api, changes-dir: services/api/.changes, tag-prefix: pkg/api-}
+release:
+  v-prefix: never
+YAML
+entry app/kiosk/.changes/fix__one.md "Kiosk one"
+base64 -d <<< "$PNG" > services.png
+entry services/api/.changes/feature__one.md "Api one"
+printf '\n![A screen](shot.png)\n' >> services/api/.changes/feature__one.md
+mv services.png services/api/.changes/shot.png
+commit one
+git tag kiosk_verifone_1.0.0; git tag pkg/api-1.0.0
+sleep 1
+git switch -qc pr
+entry app/kiosk/.changes/fix__two.md "Kiosk two"; commit two
+KEYS=$'\n  kiosk: key-kiosk\n  api:key-api  \n'
+
+expect "preview names only the modules the branch adds entries to" "## kiosk" "$("$SCRIPTS/preview.sh" main | grep '^## ')"
+expect "preview shows the entry" 1 "$("$SCRIPTS/preview.sh" main | grep -c "Kiosk two")"
+code=0; "$SCRIPTS/check-new-entries.sh" main > /dev/null || code=1; expect "new entries are valid" 0 $code
+git switch -q main; git switch -qc broken
+printf -- '---\nbump: huge\n---\n\n# Bad\n' > app/kiosk/.changes/fix__bad.md; commit bad
+code=0; "$SCRIPTS/check-new-entries.sh" main > /dev/null 2>&1 || code=1; expect "a broken entry in a module fails" 1 $code
+git switch -qc none main
+expect "no entries: a warning" "> [!WARNING]" "$("$SCRIPTS/preview.sh" main | head -1)"
+git switch -q pr
+
+CHAGG_API_KEYS="$KEYS" COMMIT_SHA=abc "$SCRIPTS/upload.sh" staging > "$WORK/out"
+expect "staging goes to each module's project" $'POST /changelogs key-kiosk staging abc -\nPOST /changelogs key-api none abc -' "$(requests)"
+expect "keys are not printed" "" "$(grep key- "$WORK/out" || true)"
+CHAGG_API_KEYS="$KEYS" "$SCRIPTS/upload.sh" history > /dev/null
+expect "history with images" $'POST /changelogs key-kiosk staging,kiosk_verifone_1.0.0 - -\nPOST /changelogs key-api pkg/api-1.0.0 - -\nPOST /changelogs/api-1.0.0/resources key-api - - .changes/shot.png' "$(requests)"
+CHAGG_API_KEYS="$KEYS" MODULE=api DEPLOYED_VERSION=1.0.0 "$SCRIPTS/upload.sh" release > /dev/null
+expect "a release goes to its module only, and is reported" $'POST /changelogs key-api pkg/api-1.0.0 - -\nPOST /changelogs/api-1.0.0/resources key-api - - .changes/shot.png\nPOST /releases/1.0.0/deployments key-api - - -' "$(requests)"
+CHAGG_API_KEYS=$'kiosk:\napi: key-api' "$SCRIPTS/upload.sh" staging > "$WORK/out"
+expect "an empty key is skipped with a warning" "POST /changelogs key-api none - - 1" "$(requests) $(grep -c '::warning.*kiosk' "$WORK/out")"
+CHAGG_API_KEYS="api: key-api" "$SCRIPTS/upload.sh" staging > /dev/null
+expect "a module without a line is left out" "POST /changelogs key-api none - -" "$(requests)"
+for bad in "KEYS=web: key-x" "KEYS=key-x" "KEY=key-x"; do
+  code=0; env "CHAGG_API_$bad" "$SCRIPTS/upload.sh" staging > "$WORK/out" || code=1
+  expect "refused: ${bad%%=*}" "1 " "$code $(grep -o 'key-x' "$WORK/out" || true)"
+done
+expect "nothing sent when refused" "" "$(requests)"
+CHAGG_API_KEYS="api: key-api" CHAGG_API_URL=http://127.0.0.1:1 "$SCRIPTS/upload.sh" staging > "$WORK/out" 2>&1
+expect "chagg down is a warning" 1 "$(grep -c '::warning' "$WORK/out")"
+
+expect "tag of a module" $'version=1.0.0\nmodule=kiosk\nmodule_dir=app/kiosk' "$("$SCRIPTS/resolve-tag.sh" kiosk_verifone_1.0.0)"
+expect "tag prefix with a slash" $'version=1.0.0\nmodule=api\nmodule_dir=services/api' "$("$SCRIPTS/resolve-tag.sh" pkg/api-v1.0.0)"
+code=0; "$SCRIPTS/resolve-tag.sh" 1.0.0 > /dev/null 2>&1 || code=1; expect "tag of no module" 1 $code
+
+# ── One module at the root, as before ────────────────────────────────────────
+new_repo single
+entry .changes/fix__one.md "One"; commit one; git tag v1.0.0
+sleep 1
+git switch -qc pr; entry .changes/fix__two.md "Two"; commit two
+expect "single module: the preview has no module name" "## Unreleased" "$("$SCRIPTS/preview.sh" main | grep '^## ')"
+CHAGG_API_KEY=key COMMIT_SHA=abc "$SCRIPTS/upload.sh" staging > /dev/null
+expect "single module: one key" "POST /changelogs key staging abc -" "$(requests)"
+expect "single module: tag" $'version=1.0.0\nmodule=.\nmodule_dir=.' "$("$SCRIPTS/resolve-tag.sh" v1.0.0)"
+
+exit $FAILED
