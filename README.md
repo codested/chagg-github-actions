@@ -37,7 +37,7 @@ Runs on every push / pull request to keep change entries tidy and visible.
 
 **What it does**
 
-- **On pull requests** — validates only the new change entries introduced by the PR (so pre-existing issues don't block unrelated work), then posts (or updates) a sticky PR comment showing the unreleased changes of the modules it adds entries to. If no change entries were added, a warning comment is posted instead.
+- **On pull requests** — validates only the change entries the PR adds or changes (so pre-existing issues don't block unrelated work), then posts (or updates) a sticky PR comment showing the unreleased changes of the modules it adds or changes entries of. If it adds and changes none, a warning comment is posted instead.
 - **On default-branch pushes** — validates all change entries.
 - **With `api_key`, on pushes** — uploads the staging changes to chagg. The upload carries the next version chagg computes (`next_version`, chagg CLI 0.15.0 and later) and, on the default branch only, the commit it ran on (`commit_sha`). An admin can release exactly that commit from chagg; see the [`tag` action](#tag-action).
 
@@ -291,7 +291,7 @@ A repository with several chagg modules (see [Multi-module repos](https://chagg.
 
 The names are the module names of `chagg config modules`. No other setup is needed:
 
-- `ci` checks the entries of every module, previews the modules a pull request adds entries to in one comment, and uploads each module to its own project.
+- `ci` checks the entries of every module, previews the modules a pull request adds or changes entries of in one comment, and uploads each module to its own project.
 - `release` finds the module by the tag prefix (the longest match wins), and writes the notes of, and uploads, only that module.
 - `sync` uploads every module, or only the one named in `module`.
 

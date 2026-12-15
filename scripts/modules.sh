@@ -11,8 +11,9 @@ list_modules() {
     | @tsv'
 }
 
-# new_entries <base-ref> <module-dir> prints the change entries the branch
-# adds to the module, one path per line. Images next to them are no entries.
-new_entries() {
-  git diff --name-only --diff-filter=A "$1...HEAD" -- "$2/.changes" | grep '\.md$' || true
+# pr_entries <base-ref> <module-dir> prints the change entries of the module the
+# branch adds or changes, one path per line. Images next to them are no
+# entries, and neither is an entry that only moved to another folder.
+pr_entries() {
+  git diff --name-only -M --diff-filter=AM "$1...HEAD" -- "$2/.changes" | grep '\.md$' || true
 }

@@ -75,11 +75,18 @@ KEYS=$'\n  kiosk: key-kiosk\n  api:key-api  \n'
 
 expect "preview names only the modules the branch adds entries to" "## kiosk" "$("$SCRIPTS/preview.sh" main | grep '^## ')"
 expect "preview shows the entry" 1 "$("$SCRIPTS/preview.sh" main | grep -c "Kiosk two")"
-code=0; "$SCRIPTS/check-new-entries.sh" main > /dev/null || code=1; expect "new entries are valid" 0 $code
+code=0; "$SCRIPTS/check-pr-entries.sh" main > /dev/null || code=1; expect "new entries are valid" 0 $code
 git switch -q main; git switch -qc broken
 printf -- '---\nbump: huge\n---\n\n# Bad\n' > app/kiosk/.changes/fix__bad.md; commit bad
-code=0; "$SCRIPTS/check-new-entries.sh" main > /dev/null 2>&1 || code=1; expect "a broken entry in a module fails" 1 $code
-git switch -qc none main
+code=0; "$SCRIPTS/check-pr-entries.sh" main > /dev/null 2>&1 || code=1; expect "a broken entry in a module fails" 1 $code
+git switch -q main; git switch -qc changed
+printf 'A correction.\n' >> services/api/.changes/feature__one.md; commit changed
+expect "a changed entry counts, also a released one" "## api" "$("$SCRIPTS/preview.sh" main | grep '^## ')"
+expect "nothing unreleased is said" 1 "$("$SCRIPTS/preview.sh" main | grep -c 'No unreleased changes')"
+git switch -q main; git switch -qc moved
+mkdir app/kiosk/.changes/1.0.0; git mv app/kiosk/.changes/fix__one.md app/kiosk/.changes/1.0.0/; commit moved
+expect "a moved entry does not count" "> [!WARNING]" "$("$SCRIPTS/preview.sh" main | head -1)"
+git switch -q main; git switch -qc none
 expect "no entries: a warning" "> [!WARNING]" "$("$SCRIPTS/preview.sh" main | head -1)"
 git switch -q pr
 
