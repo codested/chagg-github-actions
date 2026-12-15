@@ -39,7 +39,7 @@ Runs on every push / pull request to keep change entries tidy and visible.
 
 - **On pull requests** — validates only the change entries the PR adds or changes (so pre-existing issues don't block unrelated work), then posts (or updates) a sticky PR comment showing the unreleased changes of the modules it adds or changes entries of. If it adds and changes none, a warning comment is posted instead.
 - **On default-branch pushes** — validates all change entries.
-- **With `api_key`, on pushes** — uploads the staging changes to chagg. The upload carries the next version chagg computes (`next_version`, chagg CLI 0.15.0 and later) and, on the default branch only, the commit it ran on (`commit_sha`). An admin can release exactly that commit from chagg; see the [`tag` action](#tag-action).
+- **With `api_key`, on pushes** — uploads the staging changes to chagg. The upload carries the next version chagg computes (`next_version`, chagg CLI 0.16.0 and later) and, on the default branch only, the commit it ran on (`commit_sha`). An admin can release exactly that commit from chagg; see the [`tag` action](#tag-action).
 
 ### Inputs
 

@@ -139,7 +139,7 @@ runs:
 
         BIN_DIR="$RUNNER_TEMP/chagg-bin"
         mkdir -p "$BIN_DIR"
-        gh release download "0.15.0" \
+        gh release download "0.16.0" \
           --repo codested/chagg \
           --pattern "chagg-${OS}-${ARCH}${EXT}" \
           --output "$BIN_DIR/chagg${EXT}"
