@@ -299,7 +299,7 @@ jobs:
 
 ## Several modules in one repository
 
-A repository with several chagg modules (see [Multi-module repos](https://chagg.dev/docs/multi-module)) has one chagg project per module, each with its own API key. Pass them as `api_keys`, one `module: key` line per module, in place of `api_key`:
+A module is an app of the repository with its own versions, and a project of its own on chagg.dev with its own API key (see [Several apps in one repository](https://chagg.dev/docs/multi-module)). Pass them as `api_keys`, one `module: key` line per module, in place of `api_key`:
 
 ```yaml
       - uses: codested/chagg-github-actions/ci@0
