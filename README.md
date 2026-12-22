@@ -23,7 +23,7 @@ In chagg, three steps take a change to readers, and each project decides in **Se
 | Step | Happens on its own | Waits for a person in chagg | Actions |
 |------|--------------------|-----------------------------|---------|
 | 1. A new version is created | A developer pushes a tag | An owner or admin clicks **Release**: chagg sends `release.requested`, a GitHub webhook dispatches `release-requested`, a workflow tags the commit | `ci` uploads the unreleased changes, the next version and the commit; `tag` tags the commit; `release` uploads the version from the tag workflow |
-| 2. The version goes live | The tag workflow deploys it | An owner or admin clicks **Approve deployment**: chagg sends `deployment.approved`, a GitHub webhook dispatches `deployment-approved`, your deploy workflow runs | `deploy` reports the finished deploy, when the project expects deploy reports |
+| 2. The version goes live | The tag workflow deploys it | An owner or admin clicks **Approve release**: chagg sends `deployment.approved`, a GitHub webhook dispatches `deployment-approved`, your deploy workflow runs | `deploy` reports the finished deploy, when the project expects deploy reports |
 | 3. The notes become public | When the version is live, or a set time later | An owner or admin clicks **Publish notes** | none |
 
 | chagg webhook event | GitHub `repository_dispatch` type | Workflow |
@@ -106,7 +106,7 @@ jobs:
         with:
           fetch-depth: 0   # required so chagg can walk history
 
-      - uses: codested/chagg-github-actions/ci@v0.1.0
+      - uses: codested/chagg-github-actions/ci@0
 ```
 
 ---
@@ -170,7 +170,7 @@ jobs:
 
       - name: Generate release notes
         id: notes
-        uses: codested/chagg-github-actions/release@v0.1.0
+        uses: codested/chagg-github-actions/release@0
 
       - name: Create GitHub release
         env:
@@ -200,7 +200,7 @@ Tells chagg that a version is deployed (`POST /releases/{version}/deployments` w
 
 A failed report shows a warning in the workflow and never fails your deploy.
 
-The `auto_grant` input is gone: a deploy report never approves anything. Approvals happen in chagg (**Approve deployment**), or on their own in projects without deploy approval. Earlier versions of this action (also pinned ones such as 0.8.1) call the old route `/releases/{version}/deploy`, which chagg still accepts.
+The `auto_grant` input is gone: a deploy report never approves anything. Approvals happen in chagg (**Approve release**), or on their own in projects without deploy approval. Earlier versions of this action (also pinned ones such as 0.8.1) call the old route `/releases/{version}/deploy`, which chagg still accepts.
 
 ### Inputs
 
@@ -226,7 +226,7 @@ The `auto_grant` input is gone: a deploy report never approves anything. Approva
 
 ### Usage: deploy after approval in chagg
 
-The project's GitHub webhook in chagg subscribes to **Deployment approved** (same token requirements as for the `tag` action's webhook, see [Setup](#setup)). An owner or admin clicks **Approve deployment** (or **Run the deploy again**), and this workflow deploys the version:
+The project's GitHub webhook in chagg subscribes to **Deployment approved** (same token requirements as for the `tag` action's webhook, see [Setup](#setup)). An owner or admin clicks **Approve release** (or **Run the deploy again**), and this workflow deploys the version:
 
 ```yaml
 # .github/workflows/deploy.yml
