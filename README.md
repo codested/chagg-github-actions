@@ -175,20 +175,21 @@ jobs:
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release create "${{ github.ref_name }}" \
-            --title "${{ github.ref_name }}" \
-            --notes "${{ steps.notes.outputs.changelog }}"
+          TAG: ${{ github.ref_name }}
+          NOTES: ${{ steps.notes.outputs.changelog }}
+        run: gh release create "$TAG" --title "$TAG" --notes "$NOTES"
 ```
+
+Pass outputs to a script through `env`, as above. Written into the script as `${{ … }}`, a backtick or `$(` in a change entry would run as a shell command.
 
 #### Accessing outputs
 
 ```yaml
-- name: Use version in a build step
-  run: echo "Building version ${{ steps.notes.outputs.version }}"
-
-- name: Use module dir
-  run: echo "Module lives at ${{ steps.notes.outputs.module_dir }}"
+- name: Use version and module dir in a build step
+  env:
+    VERSION: ${{ steps.notes.outputs.version }}
+    MODULE_DIR: ${{ steps.notes.outputs.module_dir }}
+  run: echo "Building version $VERSION in $MODULE_DIR"
 ```
 
 ---

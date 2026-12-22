@@ -92,10 +92,13 @@ runs:
       run: |
         SCRIPTS="$(cd "${{ github.action_path }}/../scripts" && pwd)"
         NOTES=$(cd "$MODULE_DIR" && "$SCRIPTS/notes.sh" "$TAG")
+        # A random end marker: a change entry with a fixed one in its text could
+        # end the output early and set others.
+        DELIM="CHAGG_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
         {
-          echo 'changelog<<CHAGG_CHANGELOG_DELIM'
+          echo "changelog<<$DELIM"
           printf '%s\n' "$NOTES"
-          echo 'CHAGG_CHANGELOG_DELIM'
+          echo "$DELIM"
         } >> "$GITHUB_OUTPUT"
 
     - name: Upload the release to chagg
