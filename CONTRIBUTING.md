@@ -13,6 +13,10 @@ Thanks for considering a contribution! Here's how to get started.
 - Edit the `ci/action.yml` or `release/action.yml` files directly.
 - Test changes by running the action in a GitHub Actions workflow.
 
+## Using a newer chagg release
+
+Run `scripts/update-chagg.sh <version>` (it needs `gh`, logged in) and commit `scripts/chagg-checksums.txt`. The file holds the version and the checksums, and is the only place to change: with a version edited by hand, the checksums no longer match and CI fails on every operating system.
+
 ## Pull requests
 
 - Open a PR against `main`.

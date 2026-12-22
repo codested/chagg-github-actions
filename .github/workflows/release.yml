@@ -27,8 +27,10 @@ jobs:
       - name: Determine release type
         id: release_type
         shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
-          if [[ "${{ github.ref_name }}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          if [[ "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "prerelease=" >> "$GITHUB_OUTPUT"
           else
             echo "prerelease=--prerelease" >> "$GITHUB_OUTPUT"
@@ -38,11 +40,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_NOTES: ${{ steps.notes.outputs.changelog }}
+          TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ steps.release_type.outputs.prerelease }}
         run: |
           # Notes go through a file: inlined into the script, a backtick or $( in a
           # change entry would run as a shell command.
           printf '%s\n' "$RELEASE_NOTES" > release-notes.md
-          gh release create "${{ github.ref_name }}" \
-            --title "${{ github.ref_name }}" \
+          gh release create "$TAG" \
+            --title "$TAG" \
             --notes-file release-notes.md \
-            ${{ steps.release_type.outputs.prerelease }}
+            ${PRERELEASE:+"$PRERELEASE"}

@@ -1,0 +1,8 @@
+# chagg 0.16.0
+# Written by scripts/update-chagg.sh. The version and the checksums belong together.
+a47690967da863f14305cb4d5233257d3f0bc63138e3751a8031cac56bdf4dd0  chagg-darwin-amd64
+61ecd20854e4e0ffd83c0d07f1384983b5ce70e9d2ee73b7ed423a0dee132b1d  chagg-darwin-arm64
+34d36ad1013b33fd73a2b242c77ae589544d74f2eb49682546873a9ecd4b41ce  chagg-linux-amd64
+8a332a1b0d20e6f6e54485533d4d067aeeb950268ca9df2b64d54ecbb4676a83  chagg-linux-arm64
+a9f0950e5fa3ddd196ec80d9f41bbd5581015966b883ab6a2be492e524dffcd0  chagg-windows-amd64.zip
+6e7b30f024faa2afb823de0be9f92c3dcf8fe332f4505324cce88b54a90ff7ea  chagg-windows-arm64.zip

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # run.sh — test the scripts behind the actions: a repository with two modules,
-# one with a single module, and a local server in place of chagg.
+# one with a single module, and a local server in place of chagg. Installing
+# chagg is tested with a fake release, for every operating system.
 # Needs chagg, jq and python3.
 set -euo pipefail
 
@@ -149,5 +150,68 @@ git commit -q --allow-empty -m one
 CHAGG_API_KEY=key "$SCRIPTS/upload.sh" staging > /dev/null; expect "no .changes folder: nothing sent" "" "$(requests)"
 code=0; CHAGG_API_KEY="" "$SCRIPTS/report-deployment.sh" 1.0.0 fly-io "$CHAGG_API_URL" > /dev/null || code=1
 expect "a deploy report without a key is a warning" 0 $code
+
+# ── Installing chagg ──────────────────────────────────────────────────────────
+# A copy of the script, with checksums of a fake release: "gh" copies its files,
+# "cygpath" stands in for the one of Git Bash.
+INSTALL="$WORK/install"
+mkdir -p "$INSTALL"/{scripts,release,fakes,nounzip}
+cp "$SCRIPTS/install-chagg.sh" "$INSTALL/scripts/"
+export RELEASE="$INSTALL/release"
+for asset in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do echo "binary $asset" > "$RELEASE/chagg-$asset"; done
+python3 -I - "$RELEASE" <<'PY'
+import sys, zipfile
+for arch in ("amd64", "arm64"):
+    with zipfile.ZipFile(f"{sys.argv[1]}/chagg-windows-{arch}.zip", "w") as z:
+        z.writestr("README.md", "readme")
+        z.writestr("chagg.exe", f"binary windows-{arch}\n")
+PY
+cat > "$INSTALL/fakes/gh" <<'SH'
+#!/usr/bin/env bash
+# gh release download <version> --repo <repo> --pattern <asset> --output <file>
+[ "$3 $5" = "9.9.9 codested/chagg" ] && cp "$RELEASE/$7" "$9"
+SH
+cat > "$INSTALL/fakes/cygpath" <<'SH'
+#!/usr/bin/env bash
+if [ "$1" = -w ]; then echo "win:$2"; else echo "$2"; fi
+SH
+# Windows' tar.exe: -xf <zip> -C <dir> <file>
+mkdir -p "$INSTALL/windows/System32"
+cat > "$INSTALL/windows/System32/tar.exe" <<'SH'
+#!/usr/bin/env bash
+/usr/bin/env python3 -I -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extract(sys.argv[3], sys.argv[2])' "${2#win:}" "${4#win:}" "$5"
+SH
+chmod +x "$INSTALL"/fakes/* "$INSTALL/windows/System32/tar.exe"
+# A PATH without unzip.
+for tool in awk bash cat chmod cp cut dirname env mkdir mktemp mv python3 rm; do ln -s "$(command -v $tool)" "$INSTALL/nounzip/$tool"; done
+cp "$INSTALL"/fakes/* "$INSTALL/nounzip/"
+sha() { if command -v sha256sum > /dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+pin() { { echo "# chagg 9.9.9"; (cd "$RELEASE" && sha chagg-*); } > "$INSTALL/scripts/chagg-checksums.txt"; }
+# install <RUNNER_OS> <RUNNER_ARCH> [PATH] prints the PATH entry and the binary.
+install() {
+  rm -rf "$INSTALL/temp" "$INSTALL/path"; mkdir "$INSTALL/temp"; : > "$INSTALL/path"
+  env PATH="${3:-$INSTALL/fakes:$PATH}" RUNNER_OS="$1" RUNNER_ARCH="$2" RUNNER_TEMP="$INSTALL/temp" \
+    SYSTEMROOT="$INSTALL/windows" GITHUB_PATH="$INSTALL/path" bash "$INSTALL/scripts/install-chagg.sh" > "$WORK/out" 2>&1 || echo failed
+  sed "s|$INSTALL/||" "$INSTALL/path"
+  (cd "$INSTALL/temp" && find . -type f -perm -u+x -exec cat {} \; -print)
+}
+pin
+expect "install on Linux" $'temp/chagg-bin\nbinary linux-amd64\n./chagg-bin/chagg' "$(install Linux X64)"
+expect "install on macOS" $'temp/chagg-bin\nbinary darwin-arm64\n./chagg-bin/chagg' "$(install macOS ARM64)"
+expect "install on Windows, from the zip" $'win:temp/chagg-bin\nbinary windows-amd64\n./chagg-bin/chagg.exe' "$(install Windows X64)"
+ln -s "$(command -v sha256sum || command -v shasum)" "$INSTALL/nounzip/"
+expect "install on Windows without unzip" $'win:temp/chagg-bin\nbinary windows-arm64\n./chagg-bin/chagg.exe' "$(install Windows ARM64 "$INSTALL/nounzip")"
+rm -f "$INSTALL"/nounzip/sha*
+expect "no tool to check the hash: not installed" "failed 1" "$(install Linux X64 "$INSTALL/nounzip") $(grep -c "can't be checked" "$WORK/out")"
+expect "another architecture: not installed" "failed" "$(install Linux ARM)"
+echo tampered >> "$RELEASE/chagg-linux-amd64"
+expect "a changed file: not installed" "failed 1" "$(install Linux X64) $(grep -c 'checksum of chagg-linux-amd64 .* is wrong' "$WORK/out")"
+pin; sed -i.bak '/linux-arm64/d' "$INSTALL/scripts/chagg-checksums.txt"
+expect "a file without a checksum: not installed" "failed 1" "$(install Linux ARM64) $(grep -c 'No checksum for chagg-linux-arm64' "$WORK/out")"
+pin; rm "$RELEASE/chagg-darwin-arm64"
+expect "a failed download: not installed" "failed" "$(install macOS ARM64)"
+
+expect "the pinned release has a checksum per file" 6 "$(grep -cE '^[0-9a-f]{64}  chagg-(darwin|linux|windows)-(amd64|arm64)(\.zip)?$' "$SCRIPTS/chagg-checksums.txt")"
+expect "every action installs chagg with the script" "" "$(grep -lE 'gh release download|releases/download' "$SCRIPTS"/../*/action.yml || true)"
 
 exit $FAILED

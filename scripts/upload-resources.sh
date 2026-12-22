@@ -116,7 +116,8 @@ fi
 # We collect validated resources into a temp file (one TSV line per resource)
 # grouped by version, then upload one multipart request per version.
 STAGING_FILE=$(mktemp)
-trap 'rm -f "$STAGING_FILE"' EXIT
+RESPONSE=$(mktemp)
+trap 'rm -f "$STAGING_FILE" "$RESPONSE"' EXIT
 
 SKIPPED=0
 TOTAL=0
@@ -174,7 +175,7 @@ for version in $VERSIONS; do
 
   # chagg finds the release by the version at the end of its tag, so a tag
   # prefix with a slash (pkg/v1.2.0) can be cut to keep the URL in one piece.
-  HTTP_CODE=$(curl -sS -o /tmp/resource-response.json -w '%{http_code}' \
+  HTTP_CODE=$(curl -sS -o "$RESPONSE" -w '%{http_code}' \
     -X POST \
     -H "Authorization: Bearer ${API_KEY}" \
     "${CURL_ARGS[@]}" \
@@ -184,7 +185,7 @@ for version in $VERSIONS; do
     echo "  version ${version}: uploaded $((${#CURL_ARGS[@]} / 2)) file(s)"
   else
     echo "::warning::Resource upload failed for version ${version} (HTTP ${HTTP_CODE:-unknown})"
-    cat /tmp/resource-response.json 2>/dev/null || true
+    cat "$RESPONSE" 2>/dev/null || true
   fi
 done
 
