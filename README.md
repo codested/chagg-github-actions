@@ -10,6 +10,12 @@ GitHub Actions for [chagg](https://github.com/codested/chagg) — the release-no
 | Sync | `codested/chagg-github-actions/sync` | Upload the full changelog history to chagg |
 | Tag | `codested/chagg-github-actions/tag` | Tag the commit an admin released from chagg and push the tag |
 
+## The chagg CLI
+
+`ci`, `release`, `sync` and `tag` download the chagg CLI on their own, on Linux, macOS and Windows runners (x64 and ARM64), and put it on `PATH` for later steps of the job. It is stored outside your checkout.
+
+Each version of the actions uses one chagg release, with the SHA-256 checksum of every file recorded in [`scripts/chagg-checksums.txt`](scripts/chagg-checksums.txt). The step fails, and nothing from the download runs, when a file has another checksum.
+
 ## How the actions fit the release flow
 
 In chagg, three steps take a change to readers, and each project decides in **Settings → Publishing** whether a step happens on its own or waits for a person ([chagg.dev/docs/release-requests](https://chagg.dev/docs/release-requests)):

@@ -23,6 +23,34 @@ jobs:
       - name: Test
         run: tests/run.sh
 
+  # The pinned chagg release installs and runs on every runner, and its files
+  # have the checksums in scripts/chagg-checksums.txt.
+  install:
+    name: Install chagg (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest, windows-11-arm]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install chagg
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/install-chagg.sh
+      - name: Run it in bash
+        shell: bash
+        run: |
+          VERSION=$(awk 'NR == 1 { print $3 }' scripts/chagg-checksums.txt)
+          chagg --version | grep -F "$VERSION"
+          # No leftovers in the checkout.
+          [ -z "$(git status --porcelain)" ]
+      - name: Run it in PowerShell
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: chagg --version
+
   # The actions themselves, on this repository.
   actions:
     name: Run the actions

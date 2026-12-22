@@ -127,24 +127,7 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github_token }}
-      run: |
-        OS=$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')
-        case "$RUNNER_ARCH" in
-          X64)   ARCH=amd64 ;;
-          ARM64) ARCH=arm64 ;;
-          *) echo "Unsupported architecture: $RUNNER_ARCH"; exit 1 ;;
-        esac
-        EXT=""
-        [ "$OS" = "windows" ] && EXT=".exe"
-
-        BIN_DIR="$RUNNER_TEMP/chagg-bin"
-        mkdir -p "$BIN_DIR"
-        gh release download "0.16.0" \
-          --repo codested/chagg \
-          --pattern "chagg-${OS}-${ARCH}${EXT}" \
-          --output "$BIN_DIR/chagg${EXT}"
-        chmod +x "$BIN_DIR/chagg${EXT}"
-        echo "$BIN_DIR" >> "$GITHUB_PATH"
+      run: '"${{ github.action_path }}/../scripts/install-chagg.sh"'
 
     - name: Create and push the tag
       id: tag
