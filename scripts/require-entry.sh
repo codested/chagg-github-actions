@@ -10,7 +10,7 @@ set -euo pipefail
 
 LABEL=$(skip_label)
 if [ -n "$LABEL" ]; then
-  echo "No change entry needed: the pull request has the label '$LABEL'."
+  echo "No note needed: the pull request has the label '$LABEL'."
   exit 0
 fi
 
@@ -21,5 +21,5 @@ while IFS=$'\t' read -r _ dir _; do
 done <<< "$MODULES"
 
 HINT=$(jq -rn --arg s "${SKIP_LABELS:-}" '[$s | splits("[,\n]") | gsub("^\\s+|\\s+$"; "") | select(. != "")] | join(" or ")')
-echo "::error title=No change entry::This pull request adds or changes no change entry. Add one with 'chagg add'${HINT:+, or label the pull request $HINT if nobody needs to know about it}."
+echo "::error title=No note::This pull request adds or changes no note (change entry). Add one with 'chagg add'${HINT:+, or label the pull request $HINT if nobody needs to know about it}."
 exit 1

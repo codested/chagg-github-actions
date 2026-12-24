@@ -2,7 +2,7 @@ name: 'Generate release changelog'
 description: >
   Generates a changelog for the current release tag using chagg and exposes it
   as action outputs, ready to feed into a GitHub release step.
-  Requires a full git history (fetch-depth: 0) in the calling workflow.
+  Check out with fetch-depth: 0; otherwise the action fetches the full history.
 
 inputs:
   tag:
@@ -15,6 +15,15 @@ inputs:
     description: 'GitHub token used to download the chagg CLI binary'
     required: false
     default: ${{ github.token }}
+  github_app:
+    description: >
+      Set to true to send to chagg with the chagg GitHub App, without an API
+      key. Connect the repository in chagg first, and give the job the
+      permission "id-token: write". A tag
+      that is no version of an app in this repository is then a notice, not an
+      error.
+    required: false
+    default: 'false'
   api_key:
     description: >
       chagg project API key (chagg_sk_…). When set, the release changelog
@@ -32,7 +41,7 @@ inputs:
     default: 'https://api.chagg.dev'
   auto_deploy:
     description: >
-      When true and api_key is set, reports the release as deployed right
+      When true, with github_app or an API key, reports the release as deployed right
       after uploading the changelog, for workflows that deploy before this step.
     required: false
     default: 'false'
@@ -60,17 +69,31 @@ outputs:
 runs:
   using: "composite"
   steps:
+    - name: Check the inputs and the runner
+      shell: bash
+      env:
+        CHAGG_GITHUB_APP: ${{ inputs.github_app }}
+        CHAGG_API_KEY: ${{ inputs.api_key }}
+        CHAGG_API_KEYS: ${{ inputs.api_keys }}
+      run: |
+        "$GITHUB_ACTION_PATH/../scripts/check-inputs.sh" git jq ${{ (inputs.github_app == 'true' || inputs.api_key != '' || inputs.api_keys != '') && 'curl' || '' }}
+
     - name: Install chagg
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github_token }}
-      run: '"${{ github.action_path }}/../scripts/install-chagg.sh"'
+      run: '"$GITHUB_ACTION_PATH/../scripts/install-chagg.sh"'
+
+    - name: Fetch the full history
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../scripts/full-history.sh"'
 
     - name: Find the released module
       id: parse
       shell: bash
       env:
         TAG: ${{ inputs.tag }}
+        CHAGG_GITHUB_APP: ${{ inputs.github_app }}
       run: |
         # A tag made after the checkout (e.g. by gh release create) is not
         # here yet, and chagg assigns entries to versions from the tags.
@@ -80,17 +103,18 @@ runs:
             exit 1
           }
         fi
-        "${{ github.action_path }}/../scripts/resolve-tag.sh" "$TAG" >> "$GITHUB_OUTPUT"
+        "$GITHUB_ACTION_PATH/../scripts/resolve-tag.sh" "$TAG" >> "$GITHUB_OUTPUT"
 
     # The changelog section of the released version.
     - name: Generate release notes
       id: generate
+      if: steps.parse.outputs.module != ''
       shell: bash
       env:
         TAG: ${{ inputs.tag }}
         MODULE_DIR: ${{ steps.parse.outputs.module_dir }}
       run: |
-        SCRIPTS="$(cd "${{ github.action_path }}/../scripts" && pwd)"
+        SCRIPTS="$(cd "$GITHUB_ACTION_PATH/../scripts" && pwd)"
         NOTES=$(cd "$MODULE_DIR" && "$SCRIPTS/notes.sh" "$TAG")
         # A random end marker: a change entry with a fixed one in its text could
         # end the output early and set others.
@@ -102,13 +126,14 @@ runs:
         } >> "$GITHUB_OUTPUT"
 
     - name: Upload the release to chagg
-      if: inputs.api_key != '' || inputs.api_keys != ''
+      if: steps.parse.outputs.module != '' && (inputs.github_app == 'true' || inputs.api_key != '' || inputs.api_keys != '')
       shell: bash
       env:
+        CHAGG_GITHUB_APP: ${{ inputs.github_app }}
         CHAGG_API_KEY: ${{ inputs.api_key }}
         CHAGG_API_KEYS: ${{ inputs.api_keys }}
         CHAGG_API_URL: ${{ inputs.api_url }}
         MODULE: ${{ steps.parse.outputs.module }}
         RELEASE_TAG: ${{ inputs.tag }}
         DEPLOYED_VERSION: ${{ inputs.auto_deploy == 'true' && steps.parse.outputs.version || '' }}
-      run: '"${{ github.action_path }}/../scripts/upload.sh" release'
+      run: '"$GITHUB_ACTION_PATH/../scripts/upload.sh" release'

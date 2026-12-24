@@ -28,12 +28,12 @@ done <<< "$MODULES"
 
 LABEL=$(skip_label)
 if [ "$FOUND" = false ] && [ -n "$LABEL" ]; then
-  echo "No change entry needed: this PR has the label \`$LABEL\`."
+  echo "No note needed: this PR has the label \`$LABEL\`."
 elif [ "$FOUND" = false ]; then
   # shellcheck disable=SC2016 # backticks are markdown
   printf '%s\n' \
     '> [!WARNING]' \
-    '> **No change entries detected.**' \
+    '> **No note (change entry) in this pull request.**' \
     '> This PR does not add or change any files in a `.changes/` directory.' \
     '> If it includes user-facing changes, please run `chagg add <name> --type <type>`.'
 fi

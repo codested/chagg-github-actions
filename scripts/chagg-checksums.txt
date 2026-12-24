@@ -1,8 +1,8 @@
-# chagg 0.16.0
+# chagg 0.17.0
 # Written by scripts/update-chagg.sh. The version and the checksums belong together.
-a47690967da863f14305cb4d5233257d3f0bc63138e3751a8031cac56bdf4dd0  chagg-darwin-amd64
-61ecd20854e4e0ffd83c0d07f1384983b5ce70e9d2ee73b7ed423a0dee132b1d  chagg-darwin-arm64
-34d36ad1013b33fd73a2b242c77ae589544d74f2eb49682546873a9ecd4b41ce  chagg-linux-amd64
-8a332a1b0d20e6f6e54485533d4d067aeeb950268ca9df2b64d54ecbb4676a83  chagg-linux-arm64
-a9f0950e5fa3ddd196ec80d9f41bbd5581015966b883ab6a2be492e524dffcd0  chagg-windows-amd64.zip
-6e7b30f024faa2afb823de0be9f92c3dcf8fe332f4505324cce88b54a90ff7ea  chagg-windows-arm64.zip
+2e233a2cbe5decfc9d9649ebe4db72c0329f8f908ff87c989d30ab783005d043  chagg-darwin-amd64
+ad878489fda58167a9a108ab75415252a1b06de900580c148843d223c1b3dda4  chagg-darwin-arm64
+e2c350cb271109aaa73b7c4cc2f0d38e5605f15e8b4a9207359d4ff536392ee9  chagg-linux-amd64
+db6de1f79a47d03727f4b04f1fe044aee02c1796d039acdbb88813fbfcfa51b3  chagg-linux-arm64
+066bf43eee4051a052ede1778e1b91522f9ca838421594c7c81e0671bec08378  chagg-windows-amd64.zip
+c76c4ec41f86bd0d361e5493ff603d7c6cd89c8ecefd29e299c93020bc529473  chagg-windows-arm64.zip

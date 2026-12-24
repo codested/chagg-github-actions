@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # install-chagg.sh — download the chagg CLI, check it and put it on PATH for
-# later steps. Every action installs chagg with this script. Needs GH_TOKEN.
+# later steps. Every action installs chagg with this script.
 #
 # The version and the SHA-256 of each file are pinned in chagg-checksums.txt
 # (change it with update-chagg.sh). A file with another hash is never run.
-# The binary goes to RUNNER_TEMP, so the checkout stays clean.
+# The binary goes to RUNNER_TEMP, so the checkout stays clean. On Linux and
+# macOS, a chagg already on the runner is used when it is the pinned file, so a
+# runner needs no access to GitHub's release downloads.
 set -euo pipefail
 
 PINNED="$(cd "$(dirname "$0")" && pwd)/chagg-checksums.txt"
@@ -51,11 +53,29 @@ extract_exe() {
   fi
 }
 
+FOUND=$(command -v chagg || true)
+if [ "$OS" != windows ] && [ -f "$FOUND" ] && [ "$(sha256 < "$FOUND")" = "$EXPECTED" ]; then
+  echo "Using chagg $VERSION at $FOUND, checksum verified."
+  exit 0
+fi
+
+# download <file> gets the asset. gh, the only way until now, still does for a
+# runner without curl.
+download() {
+  if command -v curl > /dev/null; then
+    curl -fsSL --retry 3 --connect-timeout 20 --max-time 300 -o "$1" \
+      "https://github.com/codested/chagg/releases/download/$VERSION/$ASSET"
+  elif command -v gh > /dev/null; then
+    gh release download "$VERSION" --repo codested/chagg --pattern "$ASSET" --output "$1"
+  else
+    fail "This runner has no \`curl\`. Install it, or choose another runner."
+  fi
+}
+
 DOWNLOAD=$(mktemp -d)
 trap 'rm -rf "$DOWNLOAD"' EXIT
-gh release download "$VERSION" --repo codested/chagg \
-  --pattern "$ASSET" --output "$DOWNLOAD/$ASSET" \
-  || fail "Could not download $ASSET of chagg $VERSION."
+download "$DOWNLOAD/$ASSET" \
+  || fail "Could not download $ASSET of chagg $VERSION. The runner needs access to github.com and release-assets.githubusercontent.com. On Linux and macOS, chagg $VERSION installed on the runner works too."
 
 ACTUAL=$(sha256 < "$DOWNLOAD/$ASSET")
 [ "$ACTUAL" = "$EXPECTED" ] \

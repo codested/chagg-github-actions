@@ -1,13 +1,27 @@
 name: 'Report a deployment to chagg'
 description: >
   Reports a finished deployment of a release to the chagg service
-  (POST /releases/{version}/deployments). Uses the same project API key as
-  the changelog upload.
+  (POST /releases/{version}/deployments), with the chagg GitHub App or the
+  same project API key as the changelog upload.
 
 inputs:
+  github_app:
+    description: >
+      Set to true to send to chagg with the chagg GitHub App, without an API
+      key. Connect the repository in chagg first, and give the job the
+      permission "id-token: write". Name the module
+      when the repository has several.
+    required: false
+    default: 'false'
+  module:
+    description: >
+      With github_app: the chagg module (app) that was deployed. The default is
+      the only module of a repository, when it has no name.
+    required: false
+    default: '.'
   api_key:
     description: 'chagg project API key (chagg_sk_...)'
-    required: true
+    required: false
   version:
     description: 'Deployed release version (e.g. "1.2.3"; a leading "v" is accepted)'
     required: true
@@ -23,11 +37,20 @@ inputs:
 runs:
   using: "composite"
   steps:
+    - name: Check the inputs and the runner
+      shell: bash
+      env:
+        CHAGG_GITHUB_APP: ${{ inputs.github_app }}
+        CHAGG_API_KEY: ${{ inputs.api_key }}
+      run: '"$GITHUB_ACTION_PATH/../scripts/check-inputs.sh"'
+
     - name: Report the deployment
       shell: bash
       env:
+        CHAGG_GITHUB_APP: ${{ inputs.github_app }}
+        MODULE: ${{ inputs.module }}
         CHAGG_API_KEY: ${{ inputs.api_key }}
         CHAGG_API_URL: ${{ inputs.api_url }}
         VERSION: ${{ inputs.version }}
         VIA: ${{ inputs.via }}
-      run: '"${{ github.action_path }}/../scripts/report-deployment.sh" "$VERSION" "$VIA" "$CHAGG_API_URL"'
+      run: '"$GITHUB_ACTION_PATH/../scripts/report-deployment.sh" "$VERSION" "$VIA" "$CHAGG_API_URL"'
