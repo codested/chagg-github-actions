@@ -63,6 +63,8 @@ Runs on every push / pull request to keep change entries tidy and visible.
 
 The workflow needs `pull-requests: write` to post PR comments.
 
+On pull requests from forks, and those of Dependabot, GitHub gives the workflow a token that can only read. The entries are checked all the same; the comment is skipped with a notice, and the preview is in the summary of the run. Keep the `pull_request` trigger: `pull_request_target` would run code of strangers with a token that can write.
+
 ### Require a change entry
 
 With `require_entry: true`, a pull request that neither adds nor changes a change entry fails. Changing an existing entry is enough; only moving one to another folder is not. A pull request with one of the `skip_labels` passes without an entry.
@@ -102,9 +104,9 @@ jobs:
     name: Verify change entries
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          fetch-depth: 0   # required so chagg can walk history
+          fetch-depth: 0   # chagg needs the full history
 
       - uses: codested/chagg-github-actions/ci@0
 ```
@@ -122,7 +124,7 @@ Runs when a semver tag is pushed. Generates release notes and exposes them (and 
 3. Exposes the markdown, the clean version string, and the module directory as outputs.
 4. With `api_key`, uploads the release to chagg. What happens next (approval, deploy, notes) follows the project's settings in chagg.
 
-> **Important:** the calling workflow must check out the repository with `fetch-depth: 0`. chagg needs the full git history to assign change entries to their correct release version.
+chagg needs the full Git history to assign change entries to their release. Check out the repository with `fetch-depth: 0`; otherwise the action fetches the rest of the history itself, which needs the credentials `actions/checkout` keeps by default.
 
 ### Inputs
 
@@ -164,9 +166,9 @@ jobs:
     name: Create GitHub release
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          fetch-depth: 0   # required
+          fetch-depth: 0   # chagg needs the full history
 
       - name: Generate release notes
         id: notes
@@ -179,6 +181,8 @@ jobs:
           NOTES: ${{ steps.notes.outputs.changelog }}
         run: gh release create "$TAG" --title "$TAG" --notes "$NOTES"
 ```
+
+The first tag chagg creates in a repository without a release is `0.1.0`, without `v`. Later tags follow the latest one, or `release.v-prefix` in `.chagg.yaml`. The patterns above match tags with and without `v`, so use them as they are; a pattern such as `v*` would miss `0.1.0`.
 
 Pass outputs to a script through `env`, as above. Written into the script as `${{ … }}`, a backtick or `$(` in a change entry would run as a shell command.
 
@@ -239,7 +243,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to deploy, e.g. 1.4.0'
+        description: 'Version to deploy, as its tag is written, e.g. 1.4.0'
         required: true
 
 permissions:
@@ -256,9 +260,9 @@ jobs:
     env:
       VERSION: ${{ github.event.client_payload.release.version || inputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          ref: v${{ env.VERSION }} # your tag for this version
+          ref: ${{ github.event.client_payload.release.tag || inputs.version }}
       - name: Deploy
         run: ./deploy.sh "$VERSION" # your deploy; the version reaches the shell through env
       - uses: codested/chagg-github-actions/deploy@0
@@ -267,7 +271,7 @@ jobs:
           version: ${{ env.VERSION }}
 ```
 
-`client_payload.release.version` is the plain version (`1.4.0`); build the checkout ref with your tag format.
+`client_payload.release.version` is the plain version (`1.4.0`), and `client_payload.release.tag` the Git tag of the release (`1.4.0`, `v1.4.0` or `api-1.4.0`).
 
 ---
 
@@ -282,6 +286,7 @@ Uploads the full changelog history to chagg, with the images that change entries
 | `api_key` | yes, or `api_keys` | | chagg project API key, stored as a secret |
 | `api_keys` | | | One `module: key` line per module, for [several modules](#several-modules-in-one-repository) |
 | `module` | no | every module with a key | Upload only this module |
+| `github_token` | no | `github.token` | Token used to download chagg |
 | `api_url` | no | `https://api.chagg.dev` | chagg service base URL |
 
 ### Usage
@@ -366,7 +371,7 @@ Store it as a repository secret, e.g. `CHAGG_TOKEN`.
 
 | Name | Description |
 |------|-------------|
-| `tag` | The release tag, e.g. `v1.4.0` |
+| `tag` | The release tag, e.g. `1.4.0`, or `v1.4.0` in a repository whose tags have a `v` |
 | `created` | `true` when the tag was pushed now, `false` when it already pointed at the commit |
 
 ### Usage

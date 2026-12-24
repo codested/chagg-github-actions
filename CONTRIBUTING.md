@@ -5,13 +5,13 @@ Thanks for considering a contribution! Here's how to get started.
 ## Getting started
 
 1. Fork the repo and clone it locally.
-2. The actions are pure YAML (composite actions) — no build step required.
+2. The actions are composite actions with scripts in `scripts/` — no build step required.
 
 ## Making changes
 
 - Keep PRs focused — one logical change per PR.
-- Edit the `ci/action.yml` or `release/action.yml` files directly.
-- Test changes by running the action in a GitHub Actions workflow.
+- Each action is an `action.yml` in its own directory; what it does is in `scripts/`.
+- Run `tests/run.sh` (it needs chagg, jq, node and python3) and `shellcheck -x scripts/*.sh tests/run.sh`. CI also runs the actions on this repository.
 
 ## Using a newer chagg release
 
