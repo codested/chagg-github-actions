@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write # lets chagg see which repository the job belongs to
 
 jobs:
   release:
@@ -22,7 +23,7 @@ jobs:
         id: notes
         uses: codested/chagg-github-actions/release@0
         with:
-          api_key: ${{ secrets.CHAGG_API_KEY }}
+          github_app: true
 
       - name: Determine release type
         id: release_type
