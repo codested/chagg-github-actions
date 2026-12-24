@@ -77,3 +77,28 @@ jobs:
           [ "$VERSION" = 0.9.0 ] && [ "$MODULE_DIR" = . ] && [ "$(head -1 <<< "$NOTES")" = "## 0.9.0" ]
           # No leftovers in the checkout.
           [ -z "$(git status --porcelain)" ]
+
+  # As on a pull request from a fork, whose token can only read, and with the
+  # shallow checkout that actions/checkout makes by default.
+  read-only:
+    name: Run the actions with a read-only token
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./ci
+      - name: The history is complete
+        if: github.event_name == 'pull_request'
+        run: '[ "$(git rev-parse --is-shallow-repository)" = false ]'
+
+  shallow-release:
+    name: Release notes from a shallow checkout
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./release
+        id: release
+        with:
+          tag: 0.9.0
+      - env:
+          NOTES: ${{ steps.release.outputs.changelog }}
+        run: '[ "$(head -1 <<< "$NOTES")" = "## 0.9.0" ]'

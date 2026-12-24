@@ -2,7 +2,7 @@
 # run.sh — test the scripts behind the actions: a repository with two modules,
 # one with a single module, and a local server in place of chagg. Installing
 # chagg is tested with a fake release, for every operating system.
-# Needs chagg, jq and python3.
+# Needs chagg, jq, node and python3.
 set -euo pipefail
 
 SCRIPTS="$(cd "$(dirname "$0")/../scripts" && pwd)"
@@ -150,6 +150,60 @@ git commit -q --allow-empty -m one
 CHAGG_API_KEY=key "$SCRIPTS/upload.sh" staging > /dev/null; expect "no .changes folder: nothing sent" "" "$(requests)"
 code=0; CHAGG_API_KEY="" "$SCRIPTS/report-deployment.sh" 1.0.0 fly-io "$CHAGG_API_URL" > /dev/null || code=1
 expect "a deploy report without a key is a warning" 0 $code
+
+# ── A shallow checkout, as actions/checkout makes it by default ───────────────
+cd "$WORK/single"
+git clone -q --depth 1 --branch v1.0.0 "file://$WORK/single" "$WORK/shallow" 2> /dev/null
+cd "$WORK/shallow"
+git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+"$SCRIPTS/full-history.sh" > /dev/null
+expect "the full history is fetched, with all tags and branches" "false v1.0.0 v2.0.0 origin/main" \
+  "$(git rev-parse --is-shallow-repository) $(git tag | xargs) $(git for-each-ref --format='%(refname:short)' refs/remotes/origin/main)"
+expect "a full checkout is left alone" "" "$("$SCRIPTS/full-history.sh")"
+git clone -q --depth 1 "file://$WORK/single" "$WORK/cut-off"; cd "$WORK/cut-off"
+git remote set-url origin "$WORK/gone"
+code=0; "$SCRIPTS/full-history.sh" > "$WORK/out" 2>&1 || code=1
+expect "without access: an error that names the fix" "1 1" "$code $(grep -c "::error.*fetch-depth: 0" "$WORK/out")"
+
+# ── The pull request comment ──────────────────────────────────────────────────
+cat > "$WORK/comment.js" <<'JS'
+// Runs pr-comment.js against a pull request with the comments in argv[3], and
+// prints what it did. argv[4] is the status GitHub answers writes with.
+const [, , script, comments, status] = process.argv;
+const all = JSON.parse(comments);
+const did = [];
+const write = (what) => async (args) => {
+  if (status) throw Object.assign(new Error('Resource not accessible by integration'), { status: Number(status) });
+  did.push(`${what} ${args.comment_id ?? args.issue_number} ${args.body.split('\n').pop()}`);
+};
+const listComments = async ({ page = 1, per_page = 30 }) => ({ data: all.slice((page - 1) * per_page, page * per_page) });
+const github = {
+  rest: { issues: { listComments, updateComment: write('update'), createComment: write('create') } },
+  paginate: async (method, args) => {
+    const items = [];
+    for (let page = 1; ; page++) {
+      const { data } = await method({ ...args, page });
+      items.push(...data);
+      if (data.length < args.per_page) return items;
+    }
+  },
+};
+const summary = { addRaw: (text) => ({ write: async () => did.push(`summary ${text}`) }) };
+const core = { notice: () => did.push('notice'), summary };
+const context = { repo: { owner: 'o', repo: 'r' }, issue: { number: 7 } };
+require(script)({ github, context, core, preview: 'PREVIEW' })
+  .then(() => console.log(did.join(', ')), (error) => console.log(`failed ${error.status}`));
+JS
+comment() { node "$WORK/comment.js" "$SCRIPTS/pr-comment.js" "$@"; }
+OURS='{"id": 42, "body": "<!-- chagg-pr-preview -->\nold"}'
+others() { jq -nc --argjson ours "$2" "[range($1) | {id: ., body: \"hi\"}] + \$ours"; }
+expect "the first comment is created" "create 7 PREVIEW" "$(comment '[]')"
+expect "a later run updates it" "update 42 PREVIEW" "$(comment "[$OURS]")"
+expect "it is found behind 250 other comments" "update 42 PREVIEW" "$(comment "$(others 250 "[$OURS]")")"
+expect "a reply that quotes it is not taken for it" "create 7 PREVIEW" "$(comment '[{"id": 1, "body": "> <!-- chagg-pr-preview -->\n> old\n\nThanks"}]')"
+expect "a token that can't write: a notice and the summary" "notice, summary PREVIEW" "$(comment '[]' 403)"
+expect "a token that can't update either" "notice, summary PREVIEW" "$(comment "[$OURS]" 403)"
+expect "other errors are not hidden" "failed 500" "$(comment '[]' 500)"
 
 # ── Installing chagg ──────────────────────────────────────────────────────────
 # A copy of the script, with checksums of a fake release: "gh" copies its files,
