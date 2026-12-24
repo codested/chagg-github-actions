@@ -130,6 +130,8 @@ Each version of the actions uses one chagg release, with the SHA-256 checksum of
 
 A self-hosted runner needs `bash`, `git`, `curl` and `jq`; the GitHub CLI is not needed. On Windows, `bash` is the one of Git for Windows. A step that lacks one of them says which.
 
+In a job with `container:`, git also refuses a checkout that belongs to another user. Run `git config --global --add safe.directory "$GITHUB_WORKSPACE"` after `actions/checkout`.
+
 The runner needs access to `github.com`, `api.github.com`, `codeload.github.com`, `*.actions.githubusercontent.com`, `release-assets.githubusercontent.com` for the chagg CLI, and `api.chagg.dev`. If release downloads are blocked, install the chagg version named in `scripts/chagg-checksums.txt` on the runner (Linux and macOS): the actions use a `chagg` on `PATH` when its checksum is the recorded one.
 
 ## How the actions fit the release flow
