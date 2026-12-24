@@ -2,7 +2,7 @@ name: 'Generate release changelog'
 description: >
   Generates a changelog for the current release tag using chagg and exposes it
   as action outputs, ready to feed into a GitHub release step.
-  Requires a full git history (fetch-depth: 0) in the calling workflow.
+  Check out with fetch-depth: 0; otherwise the action fetches the full history.
 
 inputs:
   tag:
@@ -65,6 +65,10 @@ runs:
       env:
         GH_TOKEN: ${{ inputs.github_token }}
       run: '"${{ github.action_path }}/../scripts/install-chagg.sh"'
+
+    - name: Fetch the full history
+      shell: bash
+      run: '"${{ github.action_path }}/../scripts/full-history.sh"'
 
     - name: Find the released module
       id: parse

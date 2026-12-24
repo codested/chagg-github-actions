@@ -2,8 +2,8 @@ name: 'chagg sync'
 description: >
   Upload the full changelog history of a repository to chagg, including images
   referenced from change entries. Use it after editing entries of releases that
-  are already out, or to fill a new chagg project. Needs a checkout with full
-  history and tags (fetch-depth: 0).
+  are already out, or to fill a new chagg project. Check out with fetch-depth: 0;
+  otherwise the action fetches the full history.
 author: 'codested'
 
 branding:
@@ -40,6 +40,10 @@ runs:
       env:
         GH_TOKEN: ${{ inputs.github_token }}
       run: '"${{ github.action_path }}/../scripts/install-chagg.sh"'
+
+    - name: Fetch the full history
+      shell: bash
+      run: '"${{ github.action_path }}/../scripts/full-history.sh"'
 
     - name: Upload the full history
       shell: bash
