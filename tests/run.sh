@@ -2,7 +2,8 @@
 # run.sh — test the scripts behind the actions: a repository with two modules,
 # one with a single module, and a local server in place of chagg. Installing
 # chagg is tested with a fake release, for every operating system.
-# Needs chagg, jq, node and python3.
+# Needs chagg, jq, node and python3; actionlint too, or the workflow file is not
+# linted.
 set -euo pipefail
 
 SCRIPTS="$(cd "$(dirname "$0")/../scripts" && pwd)"
@@ -11,21 +12,46 @@ export LOG="$WORK/requests"
 touch "$LOG"
 
 cat > "$WORK/server.py" <<'PY'
-# Logs "<method> <path> <key> <releases> <commit> <files>" per request.
-import http.server, json, os, re
+# Logs "<method> <path> <key> <releases> <commit> <files>" per request, and
+# "TOKEN <module>" when a job asks for a token. It is GitHub's ID token service
+# too. The file LOG.modules has a JSON object: what to answer for each module,
+# [status, body] or a token.
+import http.server, json, os, re, urllib.parse
 class H(http.server.BaseHTTPRequestHandler):
+    def answer(self, status, body=None):
+        data = b"" if body is None else json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers(); self.wfile.write(data)
+    def do_GET(self):
+        url = urllib.parse.urlparse(self.path)
+        if self.headers["Authorization"] != "Bearer request-token": return self.answer(401)
+        self.answer(200, {"value": "id-token for " + urllib.parse.parse_qs(url.query)["audience"][0]})
+    def exchange(self, body):
+        doc = json.loads(body)
+        with open(os.environ["LOG"], "a") as f: print("TOKEN", doc["module"], file=f)
+        audience = "http://" + self.headers["Host"]
+        if doc["token"] != "id-token for " + audience: return self.answer(401, {"code": "invalid_token", "message": "Wrong audience"})
+        modules = json.load(open(os.environ["LOG"] + ".modules"))
+        found = modules.get(doc["module"], [404, {"code": "not_connected", "message": "No project"}])
+        if isinstance(found, str): return self.answer(200, {"token": found, "expiresAt": "2026-01-01T00:00:00Z", "project": "p"})
+        self.answer(*found)
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path == "/auth/github-actions": return self.exchange(body)
         groups = commit = "-"
         if self.path == "/changelogs":
             doc = json.loads(body)
             groups = ",".join(g["version"] for g in doc["groups"]) or "none"
             commit = doc.get("commit_sha", "-")
+            with open(os.environ["LOG"] + ".rules", "a") as f: print(doc.get("release_rule", {}).get("commit", "-"), file=f)
         files = ",".join(f.decode() for f in re.findall(rb'filename="([^"]+)"', body)) or "-"
         key = self.headers["Authorization"].removeprefix("Bearer ")
         with open(os.environ["LOG"], "a") as f:
             print("POST", self.path, key, groups, commit, files, file=f)
-        self.send_response(204); self.end_headers()
+        if key == "chagg_ci_double": return self.answer(200, {"status": "not_needed"})
+        if key == "chagg_ci_refused": return self.answer(409, {"code": "app_renamed", "message": "Same app\n::error::or a new one?"})
+        self.answer(204)
     def log_message(self, *a): pass
 s = http.server.HTTPServer(("127.0.0.1", 0), H)
 open(os.environ["LOG"] + ".port", "w").write(str(s.server_port))
@@ -143,6 +169,141 @@ expect "notes of a tag without entries" "" "$("$SCRIPTS/notes.sh" v3.0.0)"
 CHAGG_API_KEY=key RELEASE_TAG=v1.0.0 "$SCRIPTS/upload.sh" release > /dev/null
 expect "an older tag uploads its own release" "POST /changelogs key v1.0.0 - -" "$(requests)"
 expect "single module: tag" $'version=1.0.0\nmodule=.\nmodule_dir=.' "$("$SCRIPTS/resolve-tag.sh" v1.0.0)"
+
+# ── With the GitHub App ──────────────────────────────────────────────────────
+# modules <JSON> says what chagg answers for each module.
+modules() { echo "$1" > "$LOG.modules"; }
+export GITHUB_STEP_SUMMARY="$WORK/summary"
+app() {
+  : > "$GITHUB_STEP_SUMMARY"
+  env CHAGG_GITHUB_APP=true ACTIONS_ID_TOKEN_REQUEST_URL="$CHAGG_API_URL/oidc?api-version=2.0" \
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN=request-token "$@" > "$WORK/out" 2>&1
+}
+annotations() { sed -nE 's/^::(notice|warning|error) title=([^:]*)::.*/\1 \2/p' "$WORK/out"; }
+
+cd "$WORK/several"
+HEAD=$(git rev-parse HEAD)
+# The commit in the release_rule: only the chagg that has it sends it.
+RULE=$(cd app/shop && chagg generate --only-staging --format json | jq -r '.release_rule.commit // "-"')
+modules '{"shop": "chagg_ci_shop", "api": "chagg_ci_api"}'
+: > "$LOG.rules"
+app COMMIT_SHA="$HEAD" "$SCRIPTS/upload.sh" staging
+expect "App: a token for each module" "TOKEN shop
+POST /changelogs chagg_ci_shop staging $HEAD -
+TOKEN api
+POST /changelogs chagg_ci_api none $HEAD -" "$(requests)"
+expect "App: the release rule goes along, if chagg has it" "$RULE"$'\n'"$RULE" "$(cat "$LOG.rules")"
+expect "App: tokens are masked, and appear nowhere else" "" "$(grep -E 'chagg_ci_|id-token|request-token' "$WORK/out" | grep -v '^::add-mask::' || true)"
+expect "App: masked" 4 "$(grep -c '^::add-mask::' "$WORK/out")"
+expect "App: nothing to tell" "" "$(annotations)$(cat "$GITHUB_STEP_SUMMARY")"
+: > "$LOG.rules"
+app COMMIT_SHA="$HEAD" "$SCRIPTS/upload.sh" history
+expect "App: the history has the commit" "TOKEN shop
+POST /changelogs chagg_ci_shop staging,my_module_1.0.0 $HEAD -
+TOKEN api
+POST /changelogs chagg_ci_api pkg/api-1.0.0 $HEAD -
+POST /changelogs/api-1.0.0/resources chagg_ci_api - - .changes/shot.png" "$(requests)"
+expect "App: and its release rule" "$RULE"$'\n'"$RULE" "$(cat "$LOG.rules")"
+: > "$LOG.rules"
+app MODULE=api RELEASE_TAG=pkg/api-1.0.0 DEPLOYED_VERSION=1.0.0 "$SCRIPTS/upload.sh" release
+expect "App: a release with its deploy report" $'TOKEN api\nPOST /changelogs chagg_ci_api pkg/api-1.0.0 - -\nPOST /changelogs/api-1.0.0/resources chagg_ci_api - - .changes/shot.png\nPOST /releases/1.0.0/deployments chagg_ci_api - - -' "$(requests)"
+expect "App: a release has no release rule" "-" "$(cat "$LOG.rules")"
+app CHAGG_API_URL="$CHAGG_API_URL/" "$SCRIPTS/ci-token.sh" shop "$WORK/token"
+expect "App: a slash at the end of api_url is no other audience" "TOKEN shop chagg_ci_shop" "$(requests) $(cat "$WORK/token")"
+
+modules '{"api": "chagg_ci_api"}'
+code=0; app "$SCRIPTS/upload.sh" staging || code=1
+expect "App: one app is not connected: a notice, green" "0 notice Not connected to chagg|TOKEN shop TOKEN api POST /changelogs chagg_ci_api none - -|" \
+  "$code $(annotations)|$(requests | xargs)|$(cat "$GITHUB_STEP_SUMMARY")"
+expect "App: it names the app" 1 "$(grep -c 'not uploaded: shop\.' "$WORK/out")"
+modules '{}'
+code=0; app "$SCRIPTS/upload.sh" staging || code=1; requests > /dev/null
+expect "App: none is connected, as in a fork: green, also in the summary" "0 notice Not connected to chagg 1" "$code $(annotations) $(grep -c 'shop, api' "$GITHUB_STEP_SUMMARY")"
+
+refused() {
+  modules "{\"shop\": [$1, {\"code\": \"$2\", \"message\": \"Because.\"}], \"api\": \"chagg_ci_api\"}"
+  code=0; app GITHUB_EVENT_NAME=workflow_run "$SCRIPTS/upload.sh" staging || code=1
+  echo "$code $(annotations) $(grep -c "$3" "$GITHUB_STEP_SUMMARY") $(requests | tail -1)"
+}
+SENT="1 POST /changelogs chagg_ci_api none - -"
+expect "App: event not allowed" "0 warning chagg upload skipped $SENT" "$(refused 403 event_not_allowed "'workflow_run'")"
+expect "App: suspended" "0 warning chagg upload skipped $SENT" "$(refused 403 github_suspended 'suspended')"
+expect "App: any other answer" "0 warning chagg upload skipped $SENT" "$(refused 429 too_many 'HTTP 429, too_many): Because')"
+expect "App: not set up on this chagg" "0 warning chagg upload skipped $SENT" "$(refused 404 '' 'HTTP 404')"
+modules '{"shop": "bad token\n::error::x", "api": "chagg_ci_api"}'
+app "$SCRIPTS/upload.sh" staging; requests > /dev/null
+expect "App: a token that is none is not used" "warning chagg upload skipped" "$(annotations)"
+code=0; app CHAGG_API_URL=http://127.0.0.1:1 "$SCRIPTS/upload.sh" staging || code=1
+expect "App: chagg down: green, warned, in the summary" "0 2 2" "$code $(grep -c "::warning.*can't be reached" "$WORK/out") $(grep -c "can't be reached" "$GITHUB_STEP_SUMMARY")"
+code=0; app ACTIONS_ID_TOKEN_REQUEST_TOKEN=wrong "$SCRIPTS/upload.sh" staging || code=1
+expect "App: GitHub gives no token: green, warned" "0 2" "$code $(grep -c '::warning.*no ID token' "$WORK/out")"
+code=0; app ACTIONS_ID_TOKEN_REQUEST_URL="" "$SCRIPTS/upload.sh" staging || code=1
+expect "App: without id-token: write it fails and says so" "1 1" "$code $(grep -c "::error.*Add \`id-token: write\` to this job's permissions" "$WORK/out")"
+expect "nothing was sent" "" "$(requests)"
+
+modules '{"shop": "chagg_ci_double", "api": "chagg_ci_double"}'
+code=0; app MODULE=api RELEASE_TAG=pkg/api-1.0.0 DEPLOYED_VERSION=1.0.0 "$SCRIPTS/upload.sh" release || code=1
+expect "App: not needed: a notice, green, no images" "0 notice chagg upload not needed|TOKEN api POST /changelogs chagg_ci_double pkg/api-1.0.0 - -" "$code $(annotations)|$(requests | xargs)"
+modules '{"shop": "chagg_ci_refused"}'
+code=0; app MODULE=shop "$SCRIPTS/upload.sh" staging || code=1; requests > /dev/null
+expect "App: a refused upload: green, warned, reason in the summary on one line" "0 warning chagg upload failed 1" "$code $(annotations) $(grep -c 'HTTP 409). Same app ::error::or a new one?' "$GITHUB_STEP_SUMMARY")"
+expect "App: an answer of chagg is no workflow command" "" "$(grep '^::error' "$WORK/out" || true)"
+
+resolve() { app "$SCRIPTS/resolve-tag.sh" "$1"; echo "$(grep '=' "$WORK/out" | grep -v '^::' | xargs)$(annotations)"; }
+expect "App: a tag of an app" "version=1.0.0-rc.1 module=api module_dir=services/api" "$(resolve pkg/api-v1.0.0-rc.1)"
+for tag in 1.0.0 my_module_x debug/my_module_1.0.0 my_module_eu-1.0.0; do
+  expect "App: $tag belongs to no app: a notice" "version= module= module_dir=notice Nothing to send" "$(resolve $tag)"
+done
+cd "$WORK/single"
+expect "App: one app without a prefix" "version=1.0.0 module=. module_dir=." "$(resolve v1.0.0)"
+expect "App: a tag of something else" "version= module= module_dir=notice Nothing to send" "$(resolve debug/x-1.0.0)"
+modules '{".": "chagg_ci_single"}'
+app COMMIT_SHA=abc "$SCRIPTS/upload.sh" staging
+expect "App: one app" $'TOKEN .\nPOST /changelogs chagg_ci_single none abc -' "$(requests)"
+
+new_repo without-notes
+git commit -q --allow-empty -m one
+app "$SCRIPTS/upload.sh" staging
+expect "App: no notes yet: chagg hears of it, a notice" "TOKEN . notice No notes yet" "$(requests) $(annotations)"
+printf 'types:\n  - id: x\nmodules:\n  - name: "web" # the shop\n    changes-dir: web/.changes\n  - {changes-dir: api/.changes, name: api, tag-prefix: api-}\n' > .chagg.yaml
+modules '{"web": "chagg_ci_web"}'
+app "$SCRIPTS/upload.sh" staging
+expect "App: no notes yet, two apps in the config" "TOKEN web TOKEN api notice No notes yet" "$(requests | xargs) $(annotations)"
+modules '{}'
+app "$SCRIPTS/upload.sh" staging; requests > /dev/null
+expect "App: no notes and not connected" "notice Not connected to chagg" "$(annotations)"
+expect "App: a tag before the first note" "version= module= module_dir=notice Nothing to send" "$(resolve 1.0.0)"
+
+# The deploy report.
+modules '{"web": "chagg_ci_web"}'
+deploy() { code=0; app MODULE="$1" "$SCRIPTS/report-deployment.sh" 1.0.0 fly-io "$CHAGG_API_URL" || code=1; echo "$code $(requests | xargs) $(annotations)"; }
+expect "App: a deploy report" "0 TOKEN web POST /releases/1.0.0/deployments chagg_ci_web - - - " "$(deploy web)"
+expect "App: a deploy report of an app that is not connected" "0 TOKEN api warning chagg deploy tracking failed" "$(deploy api)"
+
+# The inputs.
+inputs() { env CHAGG_GITHUB_APP="$1" CHAGG_API_KEY="$2" CHAGG_API_KEYS="$3" "$SCRIPTS/check-inputs.sh" ${4:+"$4"} > "$WORK/out" 2>&1 && echo ok || echo "failed $(grep -c "$5" "$WORK/out")"; }
+expect "inputs: neither" ok "$(inputs false '' '')"
+expect "inputs: a key" ok "$(inputs false key-x '')"
+expect "inputs: the App" ok "$(inputs true '' '')"
+expect "inputs: the App and a key" "failed 1" "$(inputs true key-x '' '' 'not both')"
+expect "inputs: the App and keys" "failed 1" "$(inputs true '' $'web: \n api: key-x' '' 'not both')"
+expect "inputs: an empty key, whose secret was deleted, is none" ok "$(inputs true '' $'web: \n api:\n')"
+expect "inputs: neither true nor false" "failed 1" "$(inputs yes '' '' '' 'true or false')"
+# shellcheck disable=SC2016 # backticks are markdown
+expect "a runner without a tool" "failed 1" "$(inputs false '' '' no-such-tool 'This runner has no `no-such-tool`. Install it, or choose another runner.')"
+unset GITHUB_STEP_SUMMARY
+
+# ── The workflow chagg adds to a repository ───────────────────────────────────
+code=0; python3 -I "$SCRIPTS/../tests/workflows.py" "$WORK/workflows" > "$WORK/out" 2>&1 || code=1
+expect "chagg-sync.yml starts for the tags of every app, and for no others" 0 $code
+expect "the README shows this workflow" "$(cat "$SCRIPTS/../tests/workflows/chagg-sync.yml")" \
+  "$(awk '/chagg-sync.yml<\/code>/ { on = 1; next } on && /^```yaml$/ { yaml = 1; next } on && /^```$/ { exit } yaml' "$SCRIPTS/../README.md")"
+if command -v actionlint > /dev/null; then
+  expect "chagg-sync.yml is valid for every branch and runner" "" \
+    "$(actionlint -config-file "$SCRIPTS/../tests/workflows/actionlint.yaml" "$WORK"/workflows/*.yml 2>&1 || true)"
+else
+  echo "skip  chagg-sync.yml: no actionlint"
+fi
 
 # ── No changes yet, and the deploy report never fails ─────────────────────────
 new_repo empty

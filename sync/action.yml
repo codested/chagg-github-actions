@@ -11,6 +11,14 @@ branding:
   color: 'green'
 
 inputs:
+  github_app:
+    description: >
+      Set to true to send to chagg with the chagg GitHub App, without an API
+      key. Connect the repository in chagg first, and give the job the
+      permission "id-token: write". Every
+      module connected in chagg is sent.
+    required: false
+    default: 'false'
   api_key:
     description: 'chagg project API key (store it as a secret)'
     required: false
@@ -35,6 +43,14 @@ inputs:
 runs:
   using: "composite"
   steps:
+    - name: Check the inputs and the runner
+      shell: bash
+      env:
+        CHAGG_GITHUB_APP: ${{ inputs.github_app }}
+        CHAGG_API_KEY: ${{ inputs.api_key }}
+        CHAGG_API_KEYS: ${{ inputs.api_keys }}
+      run: '"${{ github.action_path }}/../scripts/check-inputs.sh" git jq curl'
+
     - name: Install chagg
       shell: bash
       env:
@@ -48,13 +64,18 @@ runs:
     - name: Upload the full history
       shell: bash
       env:
+        CHAGG_GITHUB_APP: ${{ inputs.github_app }}
         CHAGG_API_KEY: ${{ inputs.api_key }}
         CHAGG_API_KEYS: ${{ inputs.api_keys }}
         CHAGG_API_URL: ${{ inputs.api_url }}
         MODULE: ${{ inputs.module }}
+        # As in the ci action: the commit a release made in chagg tags. Only when
+        # the checkout is that commit.
+        COMMIT_SHA: ${{ (github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch) && github.ref_type == 'branch' && github.sha || '' }}
       run: |
-        if [ -z "$CHAGG_API_KEY$CHAGG_API_KEYS" ]; then
-          echo "::error title=chagg sync::Pass api_key, or api_keys for several modules. Is the secret set?"
+        if [ "$CHAGG_GITHUB_APP" != true ] && [ -z "$CHAGG_API_KEY$CHAGG_API_KEYS" ]; then
+          echo "::error title=chagg sync::Pass github_app: true, api_key, or api_keys for several modules. Is the secret set?"
           exit 1
         fi
+        [ "$(git rev-parse HEAD)" = "$COMMIT_SHA" ] || COMMIT_SHA=""
         "${{ github.action_path }}/../scripts/upload.sh" history

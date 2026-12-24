@@ -1,0 +1,71 @@
+name: chagg
+
+on:
+  push:
+    branches: ['main']
+    # Version tags of every app in this repository; chagg finds out which.
+    tags: ['**[0-9]+.[0-9]+.[0-9]+', '**[0-9]+.[0-9]+.[0-9]+-**']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Send this version tag
+        type: string
+        required: false
+      history:
+        description: Send all earlier versions too
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  # Checks the notes, and sends the unreleased ones from the default branch.
+  changes:
+    if: github.event_name == 'pull_request' || (github.ref_type == 'branch' && inputs.tag == '' && !inputs.history)
+    concurrency:
+      group: chagg-${{ github.ref }} # the newest push is sent last
+    runs-on: 'ubuntu-latest'
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: codested/chagg-github-actions/ci@0
+        with:
+          github_app: true
+          pr_comment: false
+
+  # Sends the notes of a new version.
+  release:
+    if: inputs.tag != '' || (github.event_name == 'push' && github.ref_type == 'tag')
+    runs-on: 'ubuntu-latest'
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
+      - uses: codested/chagg-github-actions/release@0
+        with:
+          github_app: true
+          tag: ${{ inputs.tag || github.ref_name }}
+
+  # Sends all versions, once, when earlier ones are brought in.
+  history:
+    if: inputs.history && inputs.tag == ''
+    runs-on: 'ubuntu-latest'
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: codested/chagg-github-actions/sync@0
+        with:
+          github_app: true

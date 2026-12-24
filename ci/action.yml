@@ -24,6 +24,14 @@ inputs:
       commas or new lines.
     required: false
     default: 'no-changelog'
+  github_app:
+    description: >
+      Set to true to send to chagg with the chagg GitHub App, without an API
+      key. Connect the repository in chagg first, and give the job the
+      permission "id-token: write". Uploads happen on the default
+      branch only.
+    required: false
+    default: 'false'
   api_key:
     description: >
       chagg project API key (chagg_sk_…). When set, staging changes are
@@ -42,6 +50,33 @@ inputs:
 runs:
   using: "composite"
   steps:
+    # With the GitHub App, only the default branch has something to send, and
+    # never a pull request: github_app alone may stand in a workflow for both.
+    - name: See whether to upload
+      id: upload
+      shell: bash
+      env:
+        APP: ${{ inputs.github_app }}
+        WITH_KEY: ${{ github.event_name == 'push' && (inputs.api_key != '' || inputs.api_keys != '') }}
+        WITH_APP: ${{ inputs.github_app == 'true' && github.ref_type == 'branch' && (github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch) && contains(fromJSON('["push", "workflow_dispatch", "repository_dispatch", "schedule"]'), github.event_name) }}
+      run: |
+        UPLOAD=false TOOLS=""
+        if [ "$WITH_KEY" = true ] || [ "$WITH_APP" = true ]; then UPLOAD=true TOOLS="git jq curl"; fi
+        if [ "$GITHUB_EVENT_NAME" = pull_request ]; then TOOLS="git jq"; fi
+        if [ "$WITH_APP" = false ] && [ "$APP" = true ]; then
+          echo "Nothing is sent to chagg from here: only the default branch has unreleased changes to send."
+        fi
+        echo "upload=$UPLOAD" >> "$GITHUB_OUTPUT"
+        echo "tools=$TOOLS" >> "$GITHUB_OUTPUT"
+
+    - name: Check the inputs and the runner
+      shell: bash
+      env:
+        CHAGG_GITHUB_APP: ${{ inputs.github_app }}
+        CHAGG_API_KEY: ${{ inputs.api_key }}
+        CHAGG_API_KEYS: ${{ inputs.api_keys }}
+      run: '"${{ github.action_path }}/../scripts/check-inputs.sh" ${{ steps.upload.outputs.tools }}'
+
     - name: Install chagg
       shell: bash
       env:
@@ -51,7 +86,7 @@ runs:
     # A pull request is compared with its base, and an upload has versions.
     # Checking all entries on a push needs no history.
     - name: Fetch the full history
-      if: github.event_name == 'pull_request' || inputs.api_key != '' || inputs.api_keys != ''
+      if: github.event_name == 'pull_request' || inputs.api_key != '' || inputs.api_keys != '' || steps.upload.outputs.upload == 'true'
       shell: bash
       run: '"${{ github.action_path }}/../scripts/full-history.sh"'
 
@@ -105,11 +140,12 @@ runs:
     # releasing them from chagg tags exactly this commit. Other branches
     # upload without it, so they can't be released from chagg.
     - name: Upload staging changes
-      if: github.event_name == 'push' && (inputs.api_key != '' || inputs.api_keys != '')
+      if: steps.upload.outputs.upload == 'true'
       shell: bash
       env:
+        CHAGG_GITHUB_APP: ${{ inputs.github_app }}
         CHAGG_API_KEY: ${{ inputs.api_key }}
         CHAGG_API_KEYS: ${{ inputs.api_keys }}
         CHAGG_API_URL: ${{ inputs.api_url }}
-        COMMIT_SHA: ${{ github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch' && github.sha || '' }}
+        COMMIT_SHA: ${{ (github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch) && github.ref_type == 'branch' && github.sha || '' }}
       run: '"${{ github.action_path }}/../scripts/upload.sh" staging'

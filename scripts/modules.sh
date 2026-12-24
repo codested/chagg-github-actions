@@ -11,6 +11,22 @@ list_modules() {
     | @tsv'
 }
 
+# configured_modules prints the modules to ask chagg for while the repository has
+# no .changes directory, so list_modules finds none: the names in the config, or
+# "." without modules there. In the config only modules have a "name".
+configured_modules() {
+  local file names
+  for file in .chagg.yaml .chagg.yml chagg.yml; do
+    [ -f "$file" ] || continue
+    grep -qE '^modules:' "$file" || break
+    names=$(sed 's/#.*//' "$file" | grep -oE '(^|[[:space:]{,-])name:[[:space:]]*[^,}]+' \
+      | sed -E "s/^.*name:[[:space:]]*//; s/[[:space:]]+\$//; s/^[\"']//; s/[\"']\$//") || true
+    printf '%s\n' "$names"
+    return
+  done
+  echo .
+}
+
 # pr_entries <base-ref> <module-dir> prints the change entries of the module the
 # branch adds or changes, one path per line. Images next to them are no
 # entries, and neither is an entry that only moved to another folder.

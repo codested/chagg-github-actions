@@ -15,11 +15,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install chagg
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: scripts/install-chagg.sh
       - name: Lint
         run: shellcheck -x scripts/*.sh tests/run.sh
+      - name: Install actionlint
+        run: |
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Test
         run: tests/run.sh
 
@@ -36,8 +38,6 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install chagg
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: scripts/install-chagg.sh
       - name: Run it in bash
         shell: bash
@@ -102,3 +102,104 @@ jobs:
       - env:
           NOTES: ${{ steps.release.outputs.changelog }}
         run: '[ "$(head -1 <<< "$NOTES")" = "## 0.9.0" ]'
+
+  # A bare runner: no gh, no file command, and a chagg already installed.
+  bare:
+    name: Run the actions without gh
+    runs-on: ubuntu-latest
+    container: debian:stable-slim
+    steps:
+      - name: Install only what the README names
+        run: apt-get update -q && apt-get install -qy --no-install-recommends ca-certificates curl git jq
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: ./ci
+        with:
+          pr_comment: false
+      - uses: ./release
+        id: release
+        with:
+          tag: 0.9.0
+      - env:
+          NOTES: ${{ steps.release.outputs.changelog }}
+        shell: bash
+        run: |
+          if command -v gh; then exit 1; fi
+          [ "$(head -1 <<< "$NOTES")" = "## 0.9.0" ]
+
+  # With a real ID token of GitHub and a local server in place of chagg.
+  github-app:
+    name: Run the actions with the GitHub App
+    # Pull requests from forks get no ID token.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      API_URL: http://127.0.0.1:8123
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Start the server
+        run: |
+          touch "$RUNNER_TEMP/requests"
+          nohup python3 tests/fake_chagg.py 8123 "$RUNNER_TEMP/requests" > "$RUNNER_TEMP/server.log" 2>&1 &
+          for _ in $(seq 50); do curl -s "$API_URL" > /dev/null && break; sleep 0.1; done
+      - uses: ./ci
+        with:
+          github_app: true
+          pr_comment: false
+          api_url: ${{ env.API_URL }}
+      - uses: ./sync
+        with:
+          github_app: true
+          api_url: ${{ env.API_URL }}
+      - uses: ./release
+        with:
+          github_app: true
+          tag: 0.9.0
+          api_url: ${{ env.API_URL }}
+      - uses: ./release
+        id: other
+        with:
+          github_app: true
+          tag: '0' # an alias tag, no version
+          api_url: ${{ env.API_URL }}
+      - uses: ./deploy
+        with:
+          github_app: true
+          version: 0.9.0
+          api_url: ${{ env.API_URL }}
+      - name: Check what arrived
+        env:
+          OTHER: ${{ steps.other.outputs.module }}
+        run: |
+          cat "$RUNNER_TEMP/server.log" "$RUNNER_TEMP/requests"
+          [ -z "$OTHER" ]
+          # Only the default branch sends unreleased notes, so ci sent none for a
+          # pull request.
+          CI=0; [ "$GITHUB_EVENT_NAME" = pull_request ] || CI=1
+          [ "$(grep -c '^token \.$' "$RUNNER_TEMP/requests")" -eq $((3 + CI)) ]
+          [ "$(grep -c '^/changelogs ' "$RUNNER_TEMP/requests")" -eq $((2 + CI)) ]
+          [ "$(grep -c '^/releases/0.9.0/deployments$' "$RUNNER_TEMP/requests")" -eq 1 ]
+          ! grep -E '^(wrong|unauthorized)' "$RUNNER_TEMP/requests"
+
+  # The two inputs contradict each other.
+  both-inputs:
+    name: Refuse the GitHub App and a key together
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./ci
+        id: ci
+        continue-on-error: true
+        with:
+          github_app: true
+          api_key: not-a-key
+      - env:
+          OUTCOME: ${{ steps.ci.outcome }}
+        run: '[ "$OUTCOME" = failure ]'
