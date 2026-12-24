@@ -33,6 +33,11 @@ fi
 
 is_image() {
   local mime
+  # A bare self-hosted runner may have no "file".
+  if ! has_cmd file; then
+    [[ "$(tr '[:upper:]' '[:lower:]' <<< "$1")" =~ \.(png|jpe?g|gif|webp|svg|avif)$ ]]
+    return
+  fi
   mime=$(file -b --mime-type "$1" 2>/dev/null || echo "")
   [[ "$mime" == image/* ]]
 }

@@ -220,6 +220,12 @@ for arch in ("amd64", "arm64"):
         z.writestr("README.md", "readme")
         z.writestr("chagg.exe", f"binary windows-{arch}\n")
 PY
+cat > "$INSTALL/fakes/curl" <<'SH'
+#!/usr/bin/env bash
+# curl <options> -o <file> <url>
+while [ "$1" != -o ]; do shift; done
+[[ "$3" == https://github.com/codested/chagg/releases/download/9.9.9/* ]] && cp "$RELEASE/${3##*/}" "$2"
+SH
 cat > "$INSTALL/fakes/gh" <<'SH'
 #!/usr/bin/env bash
 # gh release download <version> --repo <repo> --pattern <asset> --output <file>
@@ -266,6 +272,21 @@ pin; rm "$RELEASE/chagg-darwin-arm64"
 expect "a failed download: not installed" "failed" "$(install macOS ARM64)"
 
 expect "the pinned release has a checksum per file" 6 "$(grep -cE '^[0-9a-f]{64}  chagg-(darwin|linux|windows)-(amd64|arm64)(\.zip)?$' "$SCRIPTS/chagg-checksums.txt")"
+# A chagg on the runner.
+pin; mkdir -p "$INSTALL/own"
+own() { cp "$1" "$INSTALL/own/chagg"; chmod +x "$INSTALL/own/chagg"; }
+own "$RELEASE/chagg-linux-arm64"; mv "$RELEASE/chagg-linux-arm64" "$INSTALL/away"
+expect "the pinned chagg is on the runner: used, nothing downloaded" " 1" "$(install Linux ARM64 "$INSTALL/own:$INSTALL/fakes:$PATH") $(grep -c 'Using chagg 9.9.9' "$WORK/out")"
+own "$RELEASE/chagg-linux-amd64"
+expect "another chagg is on the runner, downloads are blocked: the error says what to do" "failed 1" "$(install Linux ARM64 "$INSTALL/own:$INSTALL/fakes:$PATH") $(grep -c '::error.*release-assets.githubusercontent.com.*installed on the runner' "$WORK/out")"
+mv "$INSTALL/away" "$RELEASE/chagg-linux-arm64"
+expect "another chagg is on the runner: the pinned one is installed" $'temp/chagg-bin\nbinary linux-arm64\n./chagg-bin/chagg' "$(install Linux ARM64 "$INSTALL/own:$INSTALL/fakes:$PATH")"
+ln -s "$(command -v sha256sum || command -v shasum)" "$INSTALL/nounzip/"
+rm "$INSTALL/nounzip/curl"
+expect "without curl, gh still does" $'temp/chagg-bin\nbinary linux-arm64\n./chagg-bin/chagg' "$(install Linux ARM64 "$INSTALL/nounzip")"
+rm "$INSTALL/nounzip/gh"
+expect "without curl and gh: the error names curl" "failed 1" "$(install Linux X64 "$INSTALL/nounzip") $(grep -c 'This runner has no .curl.' "$WORK/out")"
+
 expect "every action installs chagg with the script" "" "$(grep -lE 'gh release download|releases/download' "$SCRIPTS"/../*/action.yml || true)"
 
 exit $FAILED
