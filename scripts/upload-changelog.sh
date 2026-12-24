@@ -36,7 +36,7 @@ else
   echo "::warning title=chagg upload failed::Could not upload the changelog to ${API_URL} (HTTP ${HTTP_CODE}). The workflow continues."
   cat "$RESPONSE" 2>/dev/null || true
   if [ "${CHAGG_GITHUB_APP:-}" = true ]; then
-    summarize "**chagg upload failed:** Could not upload the changelog (HTTP ${HTTP_CODE}). $(jq -r '.message? // empty' "$RESPONSE" 2> /dev/null)"
+    summarize "**chagg upload failed:** Could not upload the changelog (HTTP ${HTTP_CODE}). $(jq -r '.message? // .error? // empty' "$RESPONSE" 2> /dev/null)"
   fi
 fi
 rm -f "$RESPONSE"

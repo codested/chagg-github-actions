@@ -56,7 +56,7 @@ if [[ "$HTTP_CODE" == 2?? ]]; then
 fi
 
 CODE=$(jq -r '.code? // empty | strings' "$RESPONSE" 2> /dev/null || true)
-MESSAGE=$(jq -r '.message? // empty | strings' "$RESPONSE" 2> /dev/null || true)
+MESSAGE=$(jq -r '.message? // .error? // empty | strings' "$RESPONSE" 2> /dev/null || true)
 case "$CODE" in
   not_connected) exit 4 ;;
   event_not_allowed)

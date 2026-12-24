@@ -50,7 +50,7 @@ class H(http.server.BaseHTTPRequestHandler):
         with open(os.environ["LOG"], "a") as f:
             print("POST", self.path, key, groups, commit, files, file=f)
         if key == "chagg_ci_double": return self.answer(200, {"status": "not_needed"})
-        if key == "chagg_ci_refused": return self.answer(409, {"code": "app_renamed", "message": "Same app\n::error::or a new one?"})
+        if key == "chagg_ci_refused": return self.answer(409, {"code": "app_renamed", "error": "Same app\n::error::or a new one?"})
         self.answer(204)
     def log_message(self, *a): pass
 s = http.server.HTTPServer(("127.0.0.1", 0), H)
@@ -221,7 +221,7 @@ code=0; app "$SCRIPTS/upload.sh" staging || code=1; requests > /dev/null
 expect "App: none is connected, as in a fork: green, also in the summary" "0 notice Not connected to chagg 1" "$code $(annotations) $(grep -c 'shop, api' "$GITHUB_STEP_SUMMARY")"
 
 refused() {
-  modules "{\"shop\": [$1, {\"code\": \"$2\", \"message\": \"Because.\"}], \"api\": \"chagg_ci_api\"}"
+  modules "{\"shop\": [$1, {\"code\": \"$2\", \"error\": \"Because.\"}], \"api\": \"chagg_ci_api\"}"
   code=0; app GITHUB_EVENT_NAME=workflow_run "$SCRIPTS/upload.sh" staging || code=1
   echo "$code $(annotations) $(grep -c "$3" "$GITHUB_STEP_SUMMARY") $(requests | tail -1)"
 }
