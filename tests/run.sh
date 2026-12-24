@@ -448,6 +448,8 @@ expect "without curl, gh still does" $'temp/chagg-bin\nbinary linux-arm64\n./cha
 rm "$INSTALL/nounzip/gh"
 expect "without curl and gh: the error names curl" "failed 1" "$(install Linux X64 "$INSTALL/nounzip") $(grep -c 'This runner has no .curl.' "$WORK/out")"
 
+# In a container job the expression is the path outside the container.
+expect "the actions find their scripts in a container" "" "$(grep -lF 'github.action_path' "$SCRIPTS"/../*/action.yml || true)"
 expect "every action installs chagg with the script" "" "$(grep -lE 'gh release download|releases/download' "$SCRIPTS"/../*/action.yml || true)"
 
 exit $FAILED

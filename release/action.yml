@@ -76,17 +76,17 @@ runs:
         CHAGG_API_KEY: ${{ inputs.api_key }}
         CHAGG_API_KEYS: ${{ inputs.api_keys }}
       run: |
-        "${{ github.action_path }}/../scripts/check-inputs.sh" git jq ${{ (inputs.github_app == 'true' || inputs.api_key != '' || inputs.api_keys != '') && 'curl' || '' }}
+        "$GITHUB_ACTION_PATH/../scripts/check-inputs.sh" git jq ${{ (inputs.github_app == 'true' || inputs.api_key != '' || inputs.api_keys != '') && 'curl' || '' }}
 
     - name: Install chagg
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github_token }}
-      run: '"${{ github.action_path }}/../scripts/install-chagg.sh"'
+      run: '"$GITHUB_ACTION_PATH/../scripts/install-chagg.sh"'
 
     - name: Fetch the full history
       shell: bash
-      run: '"${{ github.action_path }}/../scripts/full-history.sh"'
+      run: '"$GITHUB_ACTION_PATH/../scripts/full-history.sh"'
 
     - name: Find the released module
       id: parse
@@ -103,7 +103,7 @@ runs:
             exit 1
           }
         fi
-        "${{ github.action_path }}/../scripts/resolve-tag.sh" "$TAG" >> "$GITHUB_OUTPUT"
+        "$GITHUB_ACTION_PATH/../scripts/resolve-tag.sh" "$TAG" >> "$GITHUB_OUTPUT"
 
     # The changelog section of the released version.
     - name: Generate release notes
@@ -114,7 +114,7 @@ runs:
         TAG: ${{ inputs.tag }}
         MODULE_DIR: ${{ steps.parse.outputs.module_dir }}
       run: |
-        SCRIPTS="$(cd "${{ github.action_path }}/../scripts" && pwd)"
+        SCRIPTS="$(cd "$GITHUB_ACTION_PATH/../scripts" && pwd)"
         NOTES=$(cd "$MODULE_DIR" && "$SCRIPTS/notes.sh" "$TAG")
         # A random end marker: a change entry with a fixed one in its text could
         # end the output early and set others.
@@ -136,4 +136,4 @@ runs:
         MODULE: ${{ steps.parse.outputs.module }}
         RELEASE_TAG: ${{ inputs.tag }}
         DEPLOYED_VERSION: ${{ inputs.auto_deploy == 'true' && steps.parse.outputs.version || '' }}
-      run: '"${{ github.action_path }}/../scripts/upload.sh" release'
+      run: '"$GITHUB_ACTION_PATH/../scripts/upload.sh" release'

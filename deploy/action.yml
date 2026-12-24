@@ -42,7 +42,7 @@ runs:
       env:
         CHAGG_GITHUB_APP: ${{ inputs.github_app }}
         CHAGG_API_KEY: ${{ inputs.api_key }}
-      run: '"${{ github.action_path }}/../scripts/check-inputs.sh"'
+      run: '"$GITHUB_ACTION_PATH/../scripts/check-inputs.sh"'
 
     - name: Report the deployment
       shell: bash
@@ -53,4 +53,4 @@ runs:
         CHAGG_API_URL: ${{ inputs.api_url }}
         VERSION: ${{ inputs.version }}
         VIA: ${{ inputs.via }}
-      run: '"${{ github.action_path }}/../scripts/report-deployment.sh" "$VERSION" "$VIA" "$CHAGG_API_URL"'
+      run: '"$GITHUB_ACTION_PATH/../scripts/report-deployment.sh" "$VERSION" "$VIA" "$CHAGG_API_URL"'

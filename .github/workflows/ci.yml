@@ -103,7 +103,7 @@ jobs:
           NOTES: ${{ steps.release.outputs.changelog }}
         run: '[ "$(head -1 <<< "$NOTES")" = "## 0.9.0" ]'
 
-  # A bare runner: no gh, no file command, and a chagg already installed.
+  # A bare runner, and a container job: no gh and no file command.
   bare:
     name: Run the actions without gh
     runs-on: ubuntu-latest

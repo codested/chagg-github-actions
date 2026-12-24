@@ -49,17 +49,17 @@ runs:
         CHAGG_GITHUB_APP: ${{ inputs.github_app }}
         CHAGG_API_KEY: ${{ inputs.api_key }}
         CHAGG_API_KEYS: ${{ inputs.api_keys }}
-      run: '"${{ github.action_path }}/../scripts/check-inputs.sh" git jq curl'
+      run: '"$GITHUB_ACTION_PATH/../scripts/check-inputs.sh" git jq curl'
 
     - name: Install chagg
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github_token }}
-      run: '"${{ github.action_path }}/../scripts/install-chagg.sh"'
+      run: '"$GITHUB_ACTION_PATH/../scripts/install-chagg.sh"'
 
     - name: Fetch the full history
       shell: bash
-      run: '"${{ github.action_path }}/../scripts/full-history.sh"'
+      run: '"$GITHUB_ACTION_PATH/../scripts/full-history.sh"'
 
     - name: Upload the full history
       shell: bash
@@ -78,4 +78,4 @@ runs:
           exit 1
         fi
         [ "$(git rev-parse HEAD)" = "$COMMIT_SHA" ] || COMMIT_SHA=""
-        "${{ github.action_path }}/../scripts/upload.sh" history
+        "$GITHUB_ACTION_PATH/../scripts/upload.sh" history

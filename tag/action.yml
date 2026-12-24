@@ -127,7 +127,7 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github_token }}
-      run: '"${{ github.action_path }}/../scripts/install-chagg.sh"'
+      run: '"$GITHUB_ACTION_PATH/../scripts/install-chagg.sh"'
 
     - name: Create and push the tag
       id: tag
