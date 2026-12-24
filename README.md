@@ -1,6 +1,6 @@
 # chagg-github-actions
 
-GitHub Actions for [chagg](https://github.com/codested/chagg) — the release-note workflow tool that collects change entries in `.changes/` and generates changelogs from them.
+GitHub Actions for [chagg](https://github.com/codested/chagg) — the release-note workflow tool: you write a note with each change (a change entry, a small file in `.changes/`), and chagg makes changelogs from them.
 
 | Action | Path | Purpose |
 |--------|------|---------|

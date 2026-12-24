@@ -125,7 +125,7 @@ expect "the error names the labels" 1 "$(grep -c 'label the pull request no-chan
 expect "no entries, another label: fails" fail "$(require '["deps"]')"
 expect "no entries, a skip label: passes" pass "$(require '["ui","my deps"]')"
 # shellcheck disable=SC2016 # backticks are markdown
-expect "the preview says the label excuses it" 'No change entry needed: this PR has the label `bot`.' "$(PR_LABELS='["bot"]' SKIP_LABELS=bot "$SCRIPTS/preview.sh" main)"
+expect "the preview says the label excuses it" 'No note needed: this PR has the label `bot`.' "$(PR_LABELS='["bot"]' SKIP_LABELS=bot "$SCRIPTS/preview.sh" main)"
 expect "no entries: a warning" "> [!WARNING]" "$("$SCRIPTS/preview.sh" main | head -1)"
 git switch -q pr
 
